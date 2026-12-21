@@ -7,8 +7,26 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-20
+
+### Added
+
+- The sealed VBARE wire form. The `vbare` feature turns on the `VbareValue` trait of `Varuint` and `Varbytes(Max)`, the `SCHEMA_VERSION` constant, and `WireError`. `seal` writes the schema version as a little-endian `u16` and then the BARE body of the value: a `uint` varint for a `Varuint`, and BARE `data` for a `Varbytes`. `open` rejects a truncated input, an unknown version, a non-shortest varint, a varint above 64 bits, trailing bytes behind the body, and a body above the range of the numeric type. Sealed pins: `Varuint(300_u64)` seals as `01 00 ac 02`, the `u64` maximum as `01 00 ff ff ff ff ff ff ff ff ff 01`, and `Varbytes([1, 2, 3])` as `01 00 03 01 02 03`. The sealed body of a varbytes value is its varbytes bytes.
+- With `serde` and `vbare`, binary formats carry the sealed bytes of the wrapper, and human-readable formats carry the sealed bytes as a sequence of numbers. One serialized value is exactly one sealed message: an input with trailing bytes behind the body rejects, and so do the bare varint and varbytes bytes.
+- The `multiformats` feature (default). With `serde`, binary formats carry the varint and varbytes bytes of the wrapper, as the 1.x releases did. The `multi-trait` conversions of the wrappers (`Vec<u8>` from, `TryFrom<&[u8]>`, `TryDecodeFrom`, `EncodeInto`) stay unconditional.
+- The `WireError` error type (`#[non_exhaustive]`, with `Decode` and `Encode` kinds) and `Error::Wire`, both behind the `vbare` feature.
+- The `serde_multiformats_binary`, `serde_multiformats_readable`, `serde_vbare`, `vbare_tests`, and `cross_form_tests` integration test targets, which carry the pins and the edge cases of the two forms. The cross-form tests run in a build with `multiformats` and `vbare` and without `serde`: the sealed bytes of a numeric value are its varint bytes behind the two-byte header, and the sealed bytes of a varbytes value are its varbytes bytes behind the header.
+
+### Changed
+
+- BREAKING. The crate requires exactly one wire form behind `serde` again, this time at the multi-util layer. The `serde` feature no longer implies one form by itself: `serde` with neither or both of `multiformats` and `vbare` is a compile error. A default build carries `std`, `serde`, and `multiformats`, so the default wire bytes keep the 1.x varint form. To use serde over the sealed VBARE form: `default-features = false, features = ["std", "serde", "vbare"]`.
+- BREAKING. The `vbare` feature turns on `std`, because the `vbare` runtime needs it. A `multiformats`-only build stays `no_std`-capable.
+- BREAKING. A binary `Deserialize` of a `Varuint` or `Varbytes` now rejects an input that carries trailing bytes behind the value, as multi-codec 4.1 already does for `Codec`. The public `TryFrom<&[u8]>` and `TryDecodeFrom` conversions keep their tolerant stream-decode semantics.
+- The tests of the old inline `src/serde` module moved to the five integration targets, with the binary pins, the readable tokens, and the varbytes cap tests carried verbatim.
+
 ### CI
 
+- The crate no longer builds with `--all-features`. The MSRV check, lint, build, and test steps run once per valid feature set: the multiformats build (the default), the vbare build, and both forms without serde.
 - Added a macOS build job covering aarch64-apple-darwin and x86_64-apple-darwin on the self-hosted macOS runner pool.
 
 ## [1.2.0] - 2026-10-08
