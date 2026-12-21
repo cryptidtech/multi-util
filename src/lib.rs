@@ -3,6 +3,16 @@
 //!
 //! Multiformat utility functions and types.
 //!
+//! ## Wire forms
+//!
+//! The wrappers `Varuint` and `VarbytesMax` carry two wire forms. The
+//! `multiformats` feature (default) gives the unsigned varint of a numeric
+//! value and the length-prefixed varbytes of a byte array. The `vbare`
+//! feature gives the sealed VBARE message with the `seal` and `open` of the
+//! `VbareValue` trait. With the `serde` feature, a binary format carries
+//! the bytes of the one wire form that the build enables, so a build with
+//! `serde` takes exactly one of the two form features.
+//!
 //! ## `no_std` Support
 //!
 //! This crate supports `no_std` environments with `alloc`. Disable the
@@ -10,14 +20,15 @@
 //!
 //! ```toml
 //! [dependencies]
-//! multi-util = { version = "1.1", default-features = false }
+//! multi-util = { version = "3.0", default-features = false }
 //! ```
 //!
-//! To use serde under `no_std`, enable only the `serde` feature:
+//! To use serde under `no_std`, enable `serde` with the `multiformats`
+//! form:
 //!
 //! ```toml
 //! [dependencies]
-//! multi-util = { version = "1.1", default-features = false, features = ["serde"] }
+//! multi-util = { version = "3.0", default-features = false, features = ["multiformats", "serde"] }
 //! ```
 #![warn(missing_docs)]
 #![deny(
@@ -56,8 +67,7 @@ pub use encoding_info::EncodingInfo;
 pub mod error;
 pub use error::Error;
 
-/// Serde serialization
-#[cfg(feature = "serde")]
+/// The wire forms and the serde traits of the wrappers
 pub mod serde;
 
 /// Varbytes type for forcing serde of `Vec<u8>` to/from bytes
@@ -78,6 +88,10 @@ pub mod prelude {
     /// re-exports
     pub use multi_base::Base;
     pub use multi_codec::Codec;
+
+    /// the sealed VBARE wire form, with the `vbare` feature
+    #[cfg(feature = "vbare")]
+    pub use super::serde::vbare::{SCHEMA_VERSION, VbareValue, WireError};
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ keywords = ["multiformats", "multicodec", "multibase", "encoding", "no_std"]
 categories = ["encoding"]
 
 [features]
-default = ["std", "serde"]
+default = ["std", "serde", "multiformats"]
 std = [
     "multi-base/std",
     "multi-codec/std",
@@ -20,6 +20,19 @@ std = [
     "thiserror/std",
     "serde?/std",
 ]
+# The varint and length-prefixed varbytes wire forms of the wrappers, and
+# with `serde` the varint and varbytes bytes of the binary serde form. The
+# bytes come from the `multi-trait` conversions on the wrapper types
+# themselves; the serde adapter lives in `serde::multiformats`.
+multiformats = ["multi-codec/multiformats"]
+# The serde traits of `Varuint`, `VarbytesMax`, and `BaseEncoded`. They need
+# exactly one wire form: `serde` with neither or both of `multiformats` and
+# `vbare` is a compile error.
+serde = ["dep:serde", "multi-codec/serde"]
+# The sealed VBARE wire forms of the wrappers: `VbareValue` with `seal` and
+# `open`, and with `serde` the sealed bytes of the binary serde form. The
+# code lives in `serde::vbare`. The `vbare` runtime needs `std`.
+vbare = ["std", "dep:anyhow", "dep:vbare", "multi-codec/vbare"]
 # Feature names required by the shared family CI workflow test step. No code
 # in this crate gates on these yet.
 deprecated = []
@@ -27,19 +40,52 @@ legacy_chacha20_fallback = []
 wasm = []
 
 [dependencies]
+anyhow = { version = "1", optional = true }
 multi-base = { version = "1.1", default-features = false }
-multi-codec = { version = "2.0", default-features = false }
+multi-codec = { version = "4.1", default-features = false }
 multi-trait = { version = "1.1", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"], optional = true }
 thiserror = { version = "2.0", default-features = false }
+vbare = { version = "0.2", optional = true }
 
 [dev-dependencies]
 ciborium = "0.2"
 criterion = { version = "0.8", features = ["html_reports"] }
 hex = "0.4"
+multi-trait = "1.1"
+postcard = { version = "1", features = ["use-std"] }
 proptest = "1.11"
+serde_bare = "0.5"
+serde_cbor_2 = "0.13"
 serde_json = "1.0"
 serde_test = "1.0"
+toml = "0.9"
+yaml_serde = "0.10"
+
+[[test]]
+name = "serde_multiformats_binary"
+path = "tests/serde_multiformats_binary.rs"
+required-features = ["serde", "multiformats"]
+
+[[test]]
+name = "serde_multiformats_readable"
+path = "tests/serde_multiformats_readable.rs"
+required-features = ["serde", "multiformats"]
+
+[[test]]
+name = "serde_vbare"
+path = "tests/serde_vbare.rs"
+required-features = ["serde", "vbare"]
+
+[[test]]
+name = "vbare_tests"
+path = "tests/vbare_tests.rs"
+required-features = ["vbare"]
+
+[[test]]
+name = "cross_form_tests"
+path = "tests/cross_form_tests.rs"
+required-features = ["multiformats", "vbare"]
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
