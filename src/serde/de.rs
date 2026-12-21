@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::{BaseEncoded, BaseEncoder, EncodingInfo, Varbytes, Varuint, varbytes::VarbytesMax};
+//! The serde `Deserialize` impls of the wrappers
+//!
+//! Binary formats carry the bytes of the one wire form that the build
+//! enables, and the human-readable form of a [`crate::BaseEncoded`] value
+//! multibase-decodes into its inner value.
+
 #[cfg(not(feature = "std"))]
 use alloc::{
     string::{String, ToString},
@@ -7,8 +12,14 @@ use alloc::{
 };
 use core::{fmt, marker};
 use multi_base::Base;
-use multi_trait::prelude::TryDecodeFrom;
+#[cfg(feature = "multiformats")]
+use multi_trait::TryDecodeFrom;
 use serde::de;
+
+use super::wire;
+#[cfg(feature = "vbare")]
+use crate::serde::vbare::SealedUint;
+use crate::{BaseEncoded, BaseEncoder, EncodingInfo, Varbytes, Varuint, varbytes::VarbytesMax};
 
 /// Deserialize instance of [`crate::BaseEncoded`] from a byte slice
 impl<'de, T, Enc> de::Deserialize<'de> for BaseEncoded<T, Enc>
@@ -97,7 +108,12 @@ where
     }
 }
 
-/// Deserialize instance of [`crate::Varuint`] from a byte slice
+/// Deserialize instance of [`crate::Varuint`] from the varint bytes of the
+/// value
+///
+/// One serialized value is exactly one varint, so the visitor rejects an
+/// input that carries trailing bytes behind the value.
+#[cfg(feature = "multiformats")]
 impl<'de, T> de::Deserialize<'de> for Varuint<T>
 where
     T: for<'a> TryDecodeFrom<'a>,
@@ -126,9 +142,7 @@ where
             where
                 E: de::Error,
             {
-                let (t, _) = T::try_decode_from(v)
-                    .map_err(|_| de::Error::custom("failed to deserialize varuint bytes"))?;
-                Ok(Varuint(t))
+                wire::from_wire(v).map_err(|e| de::Error::custom(e.to_string()))
             }
 
             #[inline]
@@ -136,9 +150,7 @@ where
             where
                 E: de::Error,
             {
-                let (t, _) = T::try_decode_from(v)
-                    .map_err(|_| de::Error::custom("failed to deserialize varuint bytes"))?;
-                Ok(Varuint(t))
+                wire::from_wire(v).map_err(|e| de::Error::custom(e.to_string()))
             }
 
             // longest lifetime
@@ -147,9 +159,7 @@ where
             where
                 E: de::Error,
             {
-                let (t, _) = T::try_decode_from(v.as_slice())
-                    .map_err(|_| de::Error::custom("failed to deserialize varuint bytes"))?;
-                Ok(Varuint(t))
+                wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
             }
 
             // binary / human readable
@@ -165,9 +175,82 @@ where
                 while let Some(b) = seq.next_element()? {
                     v.push(b);
                 }
-                let (t, _) = T::try_decode_from(v.as_slice())
-                    .map_err(|_| de::Error::custom("failed to deserialize varuint bytes"))?;
-                Ok(Varuint(t))
+                wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
+            }
+        }
+
+        deserializer.deserialize_bytes(VaruintVisitor::<T>(marker::PhantomData::<T>))
+    }
+}
+
+/// Deserialize instance of [`crate::Varuint`] from the sealed bytes of the
+/// BARE `uint` of the value
+///
+/// The sealed form carries the numeric types `u8`, `u16`, `u32`, `u64`, and
+/// `usize`.
+#[cfg(feature = "vbare")]
+impl<'de, T> de::Deserialize<'de> for Varuint<T>
+where
+    T: SealedUint,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        struct VaruintVisitor<T>(marker::PhantomData<T>);
+
+        impl<'de, T> de::Visitor<'de> for VaruintVisitor<T>
+        where
+            T: SealedUint,
+        {
+            type Value = Varuint<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "varuint encoded numeric value")
+            }
+
+            // only binary
+
+            // shortest lifetime
+            #[inline]
+            fn visit_borrowed_bytes<E>(self, v: &'de [u8]) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                wire::from_wire(v).map_err(|e| de::Error::custom(e.to_string()))
+            }
+
+            #[inline]
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                wire::from_wire(v).map_err(|e| de::Error::custom(e.to_string()))
+            }
+
+            // longest lifetime
+            #[inline]
+            fn visit_byte_buf<E>(self, v: Vec<u8>) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
+            }
+
+            // binary / human readable
+
+            // this typically only happens when there are bytes serialized into
+            // a human readable format.
+            #[inline]
+            fn visit_seq<S>(self, mut seq: S) -> Result<Self::Value, S::Error>
+            where
+                S: de::SeqAccess<'de>,
+            {
+                let mut v = Vec::new();
+                while let Some(b) = seq.next_element()? {
+                    v.push(b);
+                }
+                wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
             }
         }
 
@@ -245,38 +328,24 @@ impl<'de, const MAX: usize> de::Deserialize<'de> for VarbytesMax<MAX> {
     }
 }
 
-/// Decode a `Varbytes` payload from a byte slice with a caller-supplied
-/// maximum decoded size.
+/// Decode a `Varbytes` payload from the byte form of the build's wire form
+/// with a caller-supplied maximum decoded size.
 ///
 /// This is the shared bounds-checked decode path used by the
 /// [`VarbytesMax`] [`Deserialize`](de::Deserialize) impl and by
-/// [`deserialize_varbytes_with_max`]. It mirrors the safety checks in
-/// [`VarbytesMax::try_decode_from`](crate::VarbytesMax::try_decode_from).
-/// After decoding the length prefix, it rejects lengths that exceed the
-/// available buffer (preventing an out-of-bounds read or panic) and lengths
-/// that exceed the supplied maximum (preventing unbounded allocation). It
-/// returns the raw decoded bytes. The caller wraps them in the appropriate
-/// `VarbytesMax<MAX>` type.
+/// [`deserialize_varbytes_with_max`]. It delegates to the build's wire form,
+/// which mirrors the safety checks in the `TryFrom<&[u8]>` conversion of
+/// [`crate::VarbytesMax`]: it rejects a length above the maximum, a length
+/// above the available buffer, and trailing bytes behind the content.
 fn decode_varbytes<E>(input: &[u8], max: usize) -> Result<Vec<u8>, E>
 where
     E: de::Error,
 {
-    let (len, ptr) = usize::try_decode_from(input)
-        .map_err(|_| de::Error::custom("failed to deserialize varuint len"))?;
-
-    if len > max {
-        return Err(de::Error::custom("varbytes length exceeds maximum"));
-    }
-    if len > ptr.len() {
-        return Err(de::Error::custom("varbytes length exceeds buffer"));
-    }
-
-    let v = ptr[..len].to_vec();
-    Ok(v)
+    wire::varbytes_from_wire(input, max).map_err(|e| de::Error::custom(e.to_string()))
 }
 
 /// Deserialize a [`Varbytes`] with a caller-specified maximum decoded size,
-/// overriding the default [`DEFAULT_MAX`] cap.
+/// overriding the default [`DEFAULT_MAX`](crate::varbytes::DEFAULT_MAX) cap.
 ///
 /// Use this with `#[serde(deserialize_with = "...")]` when a field needs a
 /// tighter or looser bound than the crate-wide default:
@@ -311,7 +380,8 @@ where
 /// Returns a deserializer error if:
 /// - the length prefix cannot be decoded as a varuint,
 /// - the decoded length exceeds `max`,
-/// - the decoded length exceeds the remaining buffer.
+/// - the decoded length exceeds the remaining buffer,
+/// - trailing bytes follow the content.
 pub fn deserialize_varbytes_with_max<'de, D>(
     deserializer: D,
     max: usize,
