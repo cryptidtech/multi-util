@@ -139,7 +139,17 @@ impl<const MAX: usize> TryFrom<&[u8]> for VarbytesMax<MAX> {
     type Error = Error;
 
     fn try_from(s: &[u8]) -> Result<Self, Error> {
-        let (v, _) = Self::try_decode_from(s)?;
+        let (v, rest) = Self::try_decode_from(s)?;
+        // One serialized value is exactly one value, so the byte slice may
+        // not carry anything behind the content. Trailing bytes belong to
+        // the value in the next slice, which `TryDecodeFrom` returns to
+        // callers that parse a stream.
+        if !rest.is_empty() {
+            return Err(Error::TrailingData {
+                consumed: s.len() - rest.len(),
+                remaining: rest.len(),
+            });
+        }
         Ok(v)
     }
 }
@@ -213,6 +223,31 @@ mod test {
         let data: Vec<u8> = v1.clone().into();
         let v2 = Varbytes::try_from(data.as_slice()).unwrap();
         assert_eq!(v1, v2);
+    }
+
+    #[test]
+    fn test_try_from_rejects_trailing() {
+        // The varbytes bytes of [0xaa, 0xbb] (length prefix 2) followed by a
+        // stray byte: the trailing byte rejects instead of silently
+        // dropping.
+        let err = Varbytes::try_from(&[0x02, 0xaa, 0xbb, 0x01][..]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::TrailingData {
+                    consumed: 3,
+                    remaining: 1
+                }
+            ),
+            "expected TrailingData, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn test_try_from_accepts_exact() {
+        // The exact varbytes bytes of [0xaa, 0xbb] still decode.
+        let v = Varbytes::try_from(&[0x02, 0xaa, 0xbb][..]).unwrap();
+        assert_eq!(vec![0xaa, 0xbb], *v);
     }
 
     #[test]

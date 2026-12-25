@@ -95,7 +95,17 @@ where
     type Error = Error;
 
     fn try_from(s: &'a [u8]) -> Result<Self, Error> {
-        let (t, _) = Self::try_decode_from(s)?;
+        let (t, rest) = Self::try_decode_from(s)?;
+        // One serialized value is exactly one value, so the byte slice may
+        // not carry anything behind the varint. Trailing bytes belong to the
+        // value in the next slice, which `TryDecodeFrom` returns to callers
+        // that parse a stream.
+        if !rest.is_empty() {
+            return Err(Error::TrailingData {
+                consumed: s.len() - rest.len(),
+                remaining: rest.len(),
+            });
+        }
         Ok(t)
     }
 }
@@ -150,6 +160,30 @@ mod test {
         let data: Vec<u8> = v1.clone().into();
         let v2 = Varuint::<u64>::try_from(data.as_slice()).unwrap();
         assert_eq!(v1, v2);
+    }
+
+    #[test]
+    fn test_try_from_rejects_trailing() {
+        // The varint bytes of 300 followed by a stray byte: the trailing
+        // byte rejects instead of silently dropping.
+        let err = Varuint::<u64>::try_from(&[0xAC, 0x02, 0x01][..]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::TrailingData {
+                    consumed: 2,
+                    remaining: 1
+                }
+            ),
+            "expected TrailingData, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn test_try_from_accepts_exact() {
+        // The exact varint bytes of 300 still decode.
+        let v = Varuint::<u64>::try_from(&[0xAC, 0x02][..]).unwrap();
+        assert_eq!(300, *v);
     }
 
     #[test]
