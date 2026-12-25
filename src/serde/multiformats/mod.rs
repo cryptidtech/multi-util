@@ -50,6 +50,27 @@ where
     value.encode_into()
 }
 
+/// The maximum number of byte elements one serialized varuint carries
+///
+/// The varint of the value carries at most 9 octets: 7 payload bits per
+/// octet give 63 value bits at 9 octets, the family rule of the varuint
+/// specification. Every type that carries the multiformats form (`u8`,
+/// `u16`, `u32`, `u64`, and `usize`) obeys it, and a varint of more octets
+/// rejects at the wire decode.
+#[cfg(feature = "serde")]
+pub(crate) const VARUINT_SEQ_CAP: usize = 9;
+
+/// The maximum number of byte elements one serialized varbytes of a
+/// `max`-capped type carries
+///
+/// The wire form is the varint of the content length, then the content, so
+/// the length prefix itself carries at most 9 octets, the family rule of the
+/// varuint specification.
+#[cfg(feature = "serde")]
+pub(crate) const fn varbytes_seq_cap(max: usize) -> usize {
+    max.saturating_add(9)
+}
+
 /// The wrapper of one multiformats byte string, exactly as the binary serde
 /// form reads it
 ///

@@ -7,6 +7,7 @@
 
 #[cfg(not(feature = "std"))]
 use alloc::{
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -171,8 +172,16 @@ where
             where
                 S: de::SeqAccess<'de>,
             {
-                let mut v = Vec::new();
+                // The wire form carries a bounded number of byte elements,
+                // so the collector stops at the cap instead of gathering an
+                // attacker-controlled sequence before the wire decode
+                // evaluates the wire rules.
+                let cap = wire::VARUINT_SEQ_CAP;
+                let mut v = Vec::with_capacity(cap);
                 while let Some(b) = seq.next_element()? {
+                    if v.len() >= cap {
+                        return Err(seq_overflow_error(cap));
+                    }
                     v.push(b);
                 }
                 wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
@@ -246,8 +255,16 @@ where
             where
                 S: de::SeqAccess<'de>,
             {
-                let mut v = Vec::new();
+                // The wire form carries a bounded number of byte elements,
+                // so the collector stops at the cap instead of gathering an
+                // attacker-controlled sequence before the wire decode
+                // evaluates the wire rules.
+                let cap = wire::VARUINT_SEQ_CAP;
+                let mut v = Vec::with_capacity(cap);
                 while let Some(b) = seq.next_element()? {
+                    if v.len() >= cap {
+                        return Err(seq_overflow_error(cap));
+                    }
                     v.push(b);
                 }
                 wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
@@ -316,8 +333,16 @@ impl<'de, const MAX: usize> de::Deserialize<'de> for VarbytesMax<MAX> {
             where
                 S: de::SeqAccess<'de>,
             {
-                let mut v = Vec::new();
+                // The wire form carries a bounded number of byte elements,
+                // so the collector stops at the cap instead of gathering an
+                // attacker-controlled sequence before the wire decode
+                // evaluates the wire rules.
+                let cap = wire::varbytes_seq_cap(M);
+                let mut v = Vec::with_capacity(cap);
                 while let Some(b) = seq.next_element()? {
+                    if v.len() >= cap {
+                        return Err(seq_overflow_error(cap));
+                    }
                     v.push(b);
                 }
                 decode_varbytes(v.as_slice(), M).map(VarbytesMax::new)
@@ -427,8 +452,16 @@ where
         where
             S: de::SeqAccess<'de>,
         {
+            // The wire form carries a bounded number of byte elements, so
+            // the collector stops at the cap instead of gathering an
+            // attacker-controlled sequence before the wire decode evaluates
+            // the wire rules.
+            let cap = wire::varbytes_seq_cap(self.0);
             let mut v = Vec::new();
             while let Some(b) = seq.next_element()? {
+                if v.len() >= cap {
+                    return Err(seq_overflow_error(cap));
+                }
                 v.push(b);
             }
             decode_varbytes(v.as_slice(), self.0).map(Varbytes::new)
@@ -436,4 +469,15 @@ where
     }
 
     deserializer.deserialize_bytes(VarbytesVisitorMax(max))
+}
+
+/// The rejection of one wire form's byte sequence that carries more byte
+/// elements than the wire form allows
+fn seq_overflow_error<E>(cap: usize) -> E
+where
+    E: de::Error,
+{
+    de::Error::custom(format!(
+        "byte sequence carries more elements than the wire form allows (cap {cap})"
+    ))
 }

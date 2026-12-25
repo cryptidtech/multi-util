@@ -179,3 +179,73 @@ fn test_yaml_carries_the_multibase_string() {
         "the multibase string is in {text}"
     );
 }
+
+// crafted sequence collectors (MU-03)
+
+#[test]
+fn test_varuint_seq_overflow_capped() {
+    // The multiformats wire form of 300 is the varint [0xac, 0x02]. A
+    // sequence that carries more byte elements than the 9-octet varint cap
+    // rejects at the cap, instead of collecting the whole attacker
+    // controlled sequence before the wire decode evaluates the wire rules.
+    let mut crafted = String::from("[172,2");
+    for _ in 2..32_768 {
+        crafted.push_str(",0");
+    }
+    crafted.push(']');
+    let err = serde_json::from_str::<Varuint<u32>>(&crafted).expect_err("cap rejects");
+    assert!(
+        err.to_string().contains("wire form allows (cap 9)"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn test_varuint_legal_seq_round_trip() {
+    // The exact varint bytes of 300 still decode through the sequence form.
+    let v: Varuint<u32> = serde_json::from_str("[172,2]").unwrap();
+    assert_eq!(300, *v);
+}
+
+#[test]
+fn test_varbytes_seq_overflow_capped() {
+    // The sequence cap of a `VarbytesMax<1024>` is 1033 byte elements: the
+    // 9-octet length prefix maximum plus the 1024 content maximum.
+    type Small = multi_util::VarbytesMax<1024>;
+    let mut crafted = String::from("[2,170,187");
+    for _ in 3..32_768 {
+        crafted.push_str(",0");
+    }
+    crafted.push(']');
+    let err = serde_json::from_str::<Small>(&crafted).expect_err("cap rejects");
+    assert!(
+        err.to_string().contains("wire form allows (cap 1033)"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn test_varbytes_legal_seq_round_trip() {
+    // The exact varbytes wire bytes of [0xaa, 0xbb] still decode through
+    // the sequence form.
+    let v: multi_util::VarbytesMax<1024> = serde_json::from_str("[2,170,187]").unwrap();
+    assert_eq!(vec![0xaa, 0xbb], *v);
+}
+
+#[test]
+fn test_with_max_seq_overflow_capped() {
+    // The caller-supplied maximum carries its own sequence cap: 256 gives
+    // 265 byte elements.
+    let mut crafted = String::from("[2,170,187");
+    for _ in 3..32_768 {
+        crafted.push_str(",0");
+    }
+    crafted.push(']');
+    let mut de = serde_json::Deserializer::from_str(&crafted);
+    let r = multi_util::serde::deserialize_varbytes_with_max(&mut de, 256);
+    let err = r.expect_err("cap rejects");
+    assert!(
+        err.to_string().contains("wire form allows (cap 265)"),
+        "unexpected error: {err}"
+    );
+}

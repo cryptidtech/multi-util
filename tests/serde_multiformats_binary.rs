@@ -511,3 +511,29 @@ fn test_varbytes_serde_valid_roundtrip() {
     let decoded: Varbytes = ciborium::from_reader(encoded.as_slice()).expect("deserialize");
     assert_eq!(v, decoded);
 }
+
+// crafted sequence collectors (MU-03)
+
+#[test]
+fn test_varuint_cbor_seq_overflow_capped() {
+    // A CBOR array of numeric elements drives the sequence path of the
+    // binary form. A sequence that carries more byte elements than the
+    // 9-octet varint cap rejects at the cap instead of collecting every
+    // element before the wire decode evaluates the wire rules.
+    let mut arr: Vec<u16> = vec![172, 2];
+    arr.resize(32_768, 0);
+    let mut buf = Vec::new();
+    ciborium::into_writer(&arr, &mut buf).expect("cbor write");
+    let err = ciborium::from_reader::<Varuint<u32>, _>(buf.as_slice()).expect_err("cap rejects");
+    assert!(
+        err.to_string().contains("wire form allows (cap 9)"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn test_varuint_cbor_legal_seq_round_trip() {
+    // A CBOR array of the exact varint bytes of 300 still decodes.
+    let v: Varuint<u32> = ciborium::from_reader(&[0x82_u8, 0x18, 0xac, 0x02][..]).unwrap();
+    assert_eq!(300, *v);
+}

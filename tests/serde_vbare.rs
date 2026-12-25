@@ -298,3 +298,31 @@ fn test_json_accepts_a_sealed_sequence() {
     let w: Varuint<u64> = serde_json::from_str("[1, 0, 172, 2]").unwrap();
     assert_eq!(w, Varuint(300_u64));
 }
+
+// crafted sequence collectors (MU-03)
+
+#[test]
+fn test_varuint_seq_overflow_capped() {
+    // One sealed message is the schema version header of two bytes, then
+    // the BARE uint of the value, which encodes at most 10 octets. A
+    // sequence that carries more byte elements than the 12-byte cap rejects
+    // at the cap, instead of collecting the whole attacker controlled
+    // sequence before the wire decode evaluates the wire rules.
+    let mut crafted = String::from("[1,0,172,2");
+    for _ in 4..32_768 {
+        crafted.push_str(",0");
+    }
+    crafted.push(']');
+    let err = serde_json::from_str::<Varuint<u16>>(&crafted).expect_err("cap rejects");
+    assert!(
+        err.to_string().contains("wire form allows (cap 12)"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn test_varuint_legal_seq_round_trip() {
+    // The exact sealed bytes of 300 still decode through the sequence form.
+    let v: Varuint<u32> = serde_json::from_str("[1,0,172,2]").unwrap();
+    assert_eq!(300, *v);
+}

@@ -270,6 +270,25 @@ fn split_header(bytes: &[u8]) -> Result<&[u8], WireError> {
     Ok(&bytes[HEADER_LEN..])
 }
 
+/// The maximum number of byte elements one serialized varuint carries
+///
+/// One sealed message is the `SCHEMA_VERSION` header of two bytes, then the
+/// BARE `uint` of the value, which encodes at most 10 octets of a `u64` (7
+/// payload bits per octet). A longer input can never decode.
+#[cfg(feature = "serde")]
+pub(crate) const VARUINT_SEQ_CAP: usize = HEADER_LEN + 10;
+
+/// The maximum number of byte elements one serialized varbytes of a
+/// `max`-capped type carries
+///
+/// One sealed message is the `SCHEMA_VERSION` header of two bytes, then the
+/// BARE `data` body: the varint of the content length (at most 9 octets),
+/// then the content of at most `max` bytes.
+#[cfg(feature = "serde")]
+pub(crate) const fn varbytes_seq_cap(max: usize) -> usize {
+    HEADER_LEN.saturating_add(max).saturating_add(9)
+}
+
 /// The owned BARE value of one sealed body, read exactly
 ///
 /// # Errors
