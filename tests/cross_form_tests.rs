@@ -39,7 +39,7 @@ fn both_forms_round_trip_in_one_build() {
         assert_eq!(*decoded, *value, "the varint form of {value}");
 
         // The sealed VBARE form round trips by itself
-        let sealed = Varuint(*value).seal();
+        let sealed = Varuint(*value).seal().expect("seals");
         assert_eq!(
             Varuint::<u64>::open(&sealed).ok(),
             Some(Varuint(*value)),
@@ -58,7 +58,7 @@ fn the_sealed_varbytes_body_carries_the_varbytes_bytes() {
     let varbytes = Varbytes::try_new(vec![0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
 
     let varbytes_bytes: Vec<u8> = varbytes.clone().into();
-    let sealed = varbytes.seal();
+    let sealed = varbytes.seal().expect("seals");
 
     // The BARE data body of a varbytes value is its varbytes bytes
     assert_eq!(&sealed[2..], &varbytes_bytes[..]);
@@ -81,7 +81,7 @@ fn try_from_rejects_the_sealed_bytes_of_a_small_value() {
     // data (the header byte 0x01 reads as the varint one, leaving two
     // trailing bytes). The sequential-parse `TryDecodeFrom` API keeps the
     // stream semantics.
-    let sealed = Varuint(0x01_u8).seal();
+    let sealed = Varuint(0x01_u8).seal().expect("seals");
     assert!(
         matches!(
             Varuint::<u8>::try_from(sealed.as_slice()),

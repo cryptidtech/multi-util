@@ -28,7 +28,7 @@
 //! use multi_util::prelude::*;
 //!
 //! let varuint = Varuint(300_u64);
-//! let sealed = varuint.seal();
+//! let sealed = varuint.seal().expect("the value seals");
 //!
 //! // The schema version of two bytes, then the BARE `uint` of 300
 //! assert_eq!(sealed, vec![0x01, 0x00, 0xAC, 0x02]);
@@ -67,8 +67,16 @@ pub const SCHEMA_VERSION: u16 = 1;
 /// [`seal`](Self::seal) writes.
 pub trait VbareValue: Sized {
     /// The sealed VBARE bytes of the value.
-    #[must_use]
-    fn seal(&self) -> Vec<u8>;
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WireError`] when the value does not fit the sealed form.
+    /// For a sealed [`crate::VarbytesMax`] this cannot happen: every content
+    /// is a valid BARE `data` body. For a sealed [`crate::Varuint`] the BARE
+    /// `uint` body carries 64 bits, so a value above that range rejects; on
+    /// the supported targets, where `usize` is at most 64 bits, every value
+    /// of the sealed numeric types fits.
+    fn seal(&self) -> Result<Vec<u8>, WireError>;
 
     /// Opens the sealed VBARE bytes of the value.
     ///
@@ -88,8 +96,9 @@ pub trait VbareValue: Sized {
 /// carries a 64-bit value, so the sealed form carries the numeric types
 /// `u8`, `u16`, `u32`, `u64`, and `usize`.
 pub(crate) trait SealedUint: Sized {
-    /// The value as the BARE `uint` carries it.
-    fn uint_value(&self) -> u64;
+    /// The value as the BARE `uint` carries it, or `None` when the value
+    /// does not fit the 64-bit range of the BARE `uint` body.
+    fn uint_value(&self) -> Option<u64>;
 
     /// The value of a BARE `uint`, or `None` when the value is above this
     /// type's range.
@@ -97,8 +106,8 @@ pub(crate) trait SealedUint: Sized {
 }
 
 impl SealedUint for u8 {
-    fn uint_value(&self) -> u64 {
-        u64::from(*self)
+    fn uint_value(&self) -> Option<u64> {
+        Some(u64::from(*self))
     }
 
     fn from_uint(value: u64) -> Option<Self> {
@@ -107,8 +116,8 @@ impl SealedUint for u8 {
 }
 
 impl SealedUint for u16 {
-    fn uint_value(&self) -> u64 {
-        u64::from(*self)
+    fn uint_value(&self) -> Option<u64> {
+        Some(u64::from(*self))
     }
 
     fn from_uint(value: u64) -> Option<Self> {
@@ -117,8 +126,8 @@ impl SealedUint for u16 {
 }
 
 impl SealedUint for u32 {
-    fn uint_value(&self) -> u64 {
-        u64::from(*self)
+    fn uint_value(&self) -> Option<u64> {
+        Some(u64::from(*self))
     }
 
     fn from_uint(value: u64) -> Option<Self> {
@@ -127,8 +136,8 @@ impl SealedUint for u32 {
 }
 
 impl SealedUint for u64 {
-    fn uint_value(&self) -> u64 {
-        *self
+    fn uint_value(&self) -> Option<u64> {
+        Some(*self)
     }
 
     fn from_uint(value: u64) -> Option<Self> {
@@ -137,10 +146,11 @@ impl SealedUint for u64 {
 }
 
 impl SealedUint for usize {
-    /// A widening cast that cannot lose a bit: `usize` is at most as wide
-    /// as `u64` on every supported target.
-    fn uint_value(&self) -> u64 {
-        u64::try_from(*self).unwrap_or(u64::MAX)
+    /// Widening without loss: the value carries itself on every supported
+    /// target (`usize` is at most 64 bits wide), and a target wider than
+    /// 64 bits carries no sealed form, so the value reports `None`.
+    fn uint_value(&self) -> Option<u64> {
+        u64::try_from(*self).ok()
     }
 
     fn from_uint(value: u64) -> Option<Self> {
@@ -152,12 +162,16 @@ impl<T> VbareValue for Varuint<T>
 where
     T: SealedUint,
 {
-    fn seal(&self) -> Vec<u8> {
-        let value = self.0.uint_value();
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
+        let value = self.0.uint_value().ok_or_else(|| {
+            conversion_wire_error(anyhow!(
+                "the value is above the 64-bit range of the BARE uint body"
+            ))
+        })?;
         let mut sealed = Vec::with_capacity(HEADER_LEN + <Uint as Wire>::encoded_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <Uint as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     fn open(bytes: &[u8]) -> Result<Self, WireError> {
@@ -172,12 +186,12 @@ where
 }
 
 impl<const MAX: usize> VbareValue for VarbytesMax<MAX> {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let data = Bytes::copy_from_slice(self.as_bytes());
         let mut sealed = Vec::with_capacity(HEADER_LEN + <Data as Wire>::encoded_len(&data));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <Data as Wire>::encode(&data, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a varbytes value.
@@ -214,8 +228,12 @@ pub(crate) fn open_sealed_data(bytes: &[u8], max: usize) -> Result<Vec<u8>, Wire
 }
 
 /// The sealed bytes of one wrapper that the binary serde form writes
+///
+/// # Errors
+///
+/// Follows [`VbareValue::seal`].
 #[cfg(feature = "serde")]
-pub(crate) fn to_wire<T>(value: &T) -> Vec<u8>
+pub(crate) fn to_wire<T>(value: &T) -> Result<Vec<u8>, WireError>
 where
     T: VbareValue,
 {
@@ -233,8 +251,15 @@ where
 }
 
 /// The sealed bytes of one varbytes value that the binary serde form writes
+///
+/// # Errors
+///
+/// Follows [`VbareValue::seal`]; the sealed framing of a varbytes value
+/// cannot fail.
 #[cfg(feature = "serde")]
-pub(crate) fn varbytes_to_wire<const MAX: usize>(value: &VarbytesMax<MAX>) -> Vec<u8> {
+pub(crate) fn varbytes_to_wire<const MAX: usize>(
+    value: &VarbytesMax<MAX>,
+) -> Result<Vec<u8>, WireError> {
     value.seal()
 }
 

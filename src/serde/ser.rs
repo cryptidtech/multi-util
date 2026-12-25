@@ -62,18 +62,36 @@ where
     where
         S: ser::Serializer,
     {
-        serializer.serialize_bytes(wire::to_wire(self).as_slice())
+        let sealed = wire::to_wire(self).map_err(|e| ser::Error::custom(e.to_string()))?;
+        serializer.serialize_bytes(sealed.as_slice())
     }
 }
 
 /// Serialize instance of [`crate::Varbytes`]: the bytes of the build's wire
 /// form, the varint length of the content followed by the content, or the
 /// sealed bytes of the content
+#[cfg(feature = "multiformats")]
 impl ser::Serialize for Varbytes {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: ser::Serializer,
     {
         serializer.serialize_bytes(wire::varbytes_to_wire(self).as_slice())
+    }
+}
+
+/// Serialize instance of [`crate::Varbytes`]: the sealed bytes of the
+/// content
+///
+/// The sealed framing of the content cannot fail, so the serde error path
+/// mirrors the fallible shape of [`crate::serde::vbare::VbareValue::seal`].
+#[cfg(all(feature = "vbare", not(feature = "multiformats")))]
+impl ser::Serialize for Varbytes {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: ser::Serializer,
+    {
+        let sealed = wire::varbytes_to_wire(self).map_err(|e| ser::Error::custom(e.to_string()))?;
+        serializer.serialize_bytes(sealed.as_slice())
     }
 }
