@@ -23,7 +23,7 @@ type EncodedUnit = BaseEncoded<Unit>;
 
 impl Unit {
     fn encoded_default() -> EncodedUnit {
-        EncodedUnit::new(Self::preferred_encoding(), Self::default())
+        EncodedUnit::new(Self::preferred_encoding(), Self::default()).unwrap()
     }
 }
 

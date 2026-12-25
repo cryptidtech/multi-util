@@ -25,7 +25,7 @@ use crate::{BaseEncoded, BaseEncoder, EncodingInfo, Varbytes, Varuint, varbytes:
 /// Deserialize instance of [`crate::BaseEncoded`] from a byte slice
 impl<'de, T, Enc> de::Deserialize<'de> for BaseEncoded<T, Enc>
 where
-    T: de::Deserialize<'de> + EncodingInfo + for<'a> TryFrom<&'a [u8]>,
+    T: de::Deserialize<'de> + EncodingInfo + Clone + Into<Vec<u8>> + for<'a> TryFrom<&'a [u8]>,
     Enc: BaseEncoder,
 {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -40,7 +40,11 @@ where
 
         impl<'de, T, Enc> de::Visitor<'de> for BaseEncodedVisitor<T, Enc>
         where
-            T: de::Deserialize<'de> + EncodingInfo + for<'a> TryFrom<&'a [u8]>,
+            T: de::Deserialize<'de>
+                + EncodingInfo
+                + Clone
+                + Into<Vec<u8>>
+                + for<'a> TryFrom<&'a [u8]>,
             Enc: BaseEncoder,
         {
             type Value = BaseEncoded<T, Enc>;
@@ -94,11 +98,12 @@ where
                     .next_element()?
                     .ok_or_else(|| de::Error::custom("expected inner type value".to_string()))?;
 
-                Ok(Self::Value {
-                    enc: marker::PhantomData,
-                    base,
-                    t,
-                })
+                // The binary form carries an arbitrary base code and byte
+                // string, so build the pairing through the checking
+                // constructor: it rejects the `Identity` base with encoded
+                // bytes that are not valid UTF-8, the one pairing the
+                // multibase table cannot represent.
+                Self::Value::new(base, t).map_err(|e| de::Error::custom(e.to_string()))
             }
         }
 

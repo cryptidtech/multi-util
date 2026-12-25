@@ -29,11 +29,17 @@ pub type EncodedVaruint<T> = BaseEncoded<Varuint<T>>;
 
 impl<T> Varuint<T>
 where
-    T: EncodeInto + for<'a> TryDecodeFrom<'a>,
+    T: EncodeInto + Clone + for<'a> TryDecodeFrom<'a>,
 {
     /// create a new encoded varuint
-    pub const fn encoded_new(base: Base, t: T) -> EncodedVaruint<T> {
-        BaseEncoded::new(base, Self(t))
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::BaseEncodedError::IdentityInvalidUtf8`] when
+    /// the `Identity` base cannot represent the value: the varint bytes of
+    /// `t` are not valid UTF-8, so the render of the wrapper would panic.
+    pub fn encoded_new(base: Base, t: T) -> Result<EncodedVaruint<T>, Error> {
+        BaseEncoded::new(base, Self(t)).map_err(Error::from)
     }
 
     /// consume self and return inner value

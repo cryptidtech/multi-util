@@ -87,9 +87,13 @@ impl<const MAX: usize> VarbytesMax<MAX> {
     /// # Errors
     ///
     /// Returns [`Error::InputTooLarge`] when `v` holds more bytes than the
-    /// cap of the encoded type.
+    /// cap of the encoded type, and
+    /// [`crate::error::BaseEncodedError::IdentityInvalidUtf8`] when the
+    /// `Identity` base cannot represent the wrapped varbytes: the encoded
+    /// bytes (`Into<Vec<u8>>`) are not valid UTF-8, so the render of the
+    /// wrapper would panic.
     pub fn encoded_new(base: Base, v: Vec<u8>) -> Result<EncodedVarbytes, Error> {
-        Varbytes::try_new(v).map(|b| BaseEncoded::new(base, b))
+        Varbytes::try_new(v).and_then(|b| BaseEncoded::new(base, b).map_err(Error::from))
     }
 
     /// Get a reference to the inner byte slice.

@@ -33,6 +33,10 @@ pub struct MultibaseEncoder {}
 
 impl BaseEncoder for MultibaseEncoder {
     fn to_base_encoded(base: Base, b: &[u8]) -> String {
+        // Invariant from the construction boundary: `BaseEncoded::new`
+        // rejects the pairings this encoder cannot represent (the `Identity`
+        // base with bytes that are not valid UTF-8), so the unwrap below
+        // cannot fire for a constructible value.
         multi_base::encode(base, b).expect("multibase encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {
@@ -90,6 +94,10 @@ pub struct DetectedEncoder {}
 
 impl BaseEncoder for DetectedEncoder {
     fn to_base_encoded(base: Base, b: &[u8]) -> String {
+        // Invariant from the construction boundary: `BaseEncoded::new`
+        // rejects the pairings this encoder cannot represent (the `Identity`
+        // base with bytes that are not valid UTF-8), so the unwrap below
+        // cannot fire for a constructible value.
         multi_base::encode(base, b).expect("multibase encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {

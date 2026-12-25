@@ -116,11 +116,11 @@ mod test {
 
     impl Unit {
         pub fn encoded_default() -> EncodedUnit {
-            EncodedUnit::new(Self::preferred_encoding(), Self::default())
+            EncodedUnit::new(Self::preferred_encoding(), Self::default()).unwrap()
         }
 
         pub fn base58_encoded_default() -> Base58EncodedUnit {
-            Base58EncodedUnit::new(Base::Base58Btc, Self::default())
+            Base58EncodedUnit::new(Base::Base58Btc, Self::default()).unwrap()
         }
 
         pub fn value(&self) -> u8 {

@@ -18,7 +18,7 @@ type EncodedUnit = BaseEncoded<Unit>;
 
 impl Unit {
     fn encoded_default() -> EncodedUnit {
-        EncodedUnit::new(Self::preferred_encoding(), Self::default())
+        EncodedUnit::new(Self::preferred_encoding(), Self::default()).unwrap()
     }
 }
 
@@ -69,7 +69,7 @@ fn test_serde_base_encoded_readable() {
 
 #[test]
 fn test_usize_encoded() {
-    let v = Varuint::encoded_new(Base::Base16Lower, 0x0100_0000_0000_0000_usize);
+    let v = Varuint::encoded_new(Base::Base16Lower, 0x0100_0000_0000_0000_usize).unwrap();
     assert_tokens(&v.readable(), &[Token::Str("f808080808080808001")]);
 }
 
