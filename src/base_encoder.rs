@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::{
-    Error,
-    base_name,
+    Error, base_name,
     error::{BaseEncodedError, BaseEncoderError},
     prelude::Base,
 };
@@ -40,7 +39,9 @@ impl BaseEncoder for MultibaseEncoder {
         // one multibase string decodes canonically: a body that the base
         // does not write in its shortest form decodes to a different byte
         // value, so a non-canonical string rejects (MU-04)
-        Ok(vec![multi_base::decode(s, true).map_err(|_| BaseEncodedError::ValueFailed)?])
+        Ok(vec![
+            multi_base::decode(s, true).map_err(|_| BaseEncodedError::ValueFailed)?,
+        ])
     }
     fn debug_string(base: Base) -> String {
         format!("{} ('{}')", base_name(base), base.code())
