@@ -31,6 +31,12 @@
 //! multi-util = { version = "3.0", default-features = false, features = ["multiformats", "serde"] }
 //! ```
 #![warn(missing_docs)]
+// The dev-dependency chains carry two `syn` majors (2.0 for the vbare,
+// zerocopy, and data-encoding macro chains, 3.0 for serde_derive), so the
+// clippy cargo lint documents the duplicate instead of widening the lock
+// with a forced transitive update; the deny.toml advisory gate keeps the
+// same stance.
+#![allow(clippy::multiple_crate_versions)]
 #![deny(
     unsafe_code,
     trivial_casts,
