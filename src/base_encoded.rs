@@ -58,17 +58,54 @@ where
     /// Returns [`BaseEncodedError::IdentityInvalidUtf8`] when the base is
     /// `Identity` and the encoded bytes of `t` are not valid UTF-8.
     pub fn new(base: Base, t: T) -> Result<Self, BaseEncodedError> {
+        Self::check_unrepresentable(base, &t)?;
+        Ok(Self {
+            base,
+            t,
+            enc: PhantomData,
+        })
+    }
+
+    /// Replace the wrapped value, re-running the unrepresentable-pairing
+    /// guard
+    ///
+    /// The mutable deref of the wrapper was removed, so mutation goes
+    /// through here: the method re-runs the guard for the wrapper's base
+    /// and replaces the value only when the pairing stays representable.
+    /// Together with the guarded construction this keeps the render through
+    /// `Display` panic-free for every value reachable through the public
+    /// API, the invariant the encoder-side `to_base_encoded` unwrap leans
+    /// on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BaseEncodedError::IdentityInvalidUtf8`] when the base is
+    /// `Identity` and the encoded bytes of `t` are not valid UTF-8. On
+    /// failure the wrapper keeps its current value.
+    pub fn try_set_value(&mut self, t: T) -> Result<(), BaseEncodedError> {
+        Self::check_unrepresentable(self.base, &t)?;
+        self.t = t;
+        Ok(())
+    }
+
+    /// Check that the pairing of the base and the value is representable
+    ///
+    /// The one unrepresentable pairing of the multibase table is the
+    /// `Identity` base with a value whose encoded bytes are not valid
+    /// UTF-8: the `Identity` base passes bytes through unchanged, so it has
+    /// no representation for those bytes. The construction boundary and
+    /// the checked mutator both run this guard, which keeps the later
+    /// render through `Display` (the encoder-side `to_base_encoded`
+    /// unwrap) panic-free for every value reachable through the public
+    /// API.
+    fn check_unrepresentable(base: Base, t: &T) -> Result<(), BaseEncodedError> {
         if base == Base::Identity {
             let bytes: Vec<u8> = t.clone().into();
             if str::from_utf8(&bytes).is_err() {
                 return Err(BaseEncodedError::IdentityInvalidUtf8);
             }
         }
-        Ok(Self {
-            base,
-            t,
-            enc: PhantomData,
-        })
+        Ok(())
     }
 }
 
@@ -221,17 +258,6 @@ where
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.t
-    }
-}
-
-impl<T, Enc> ops::DerefMut for BaseEncoded<T, Enc>
-where
-    T: EncodingInfo,
-    Enc: BaseEncoder,
-{
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.t
     }
 }
 
