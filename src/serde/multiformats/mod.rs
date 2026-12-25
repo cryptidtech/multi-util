@@ -27,7 +27,7 @@
 //!
 //! // The varbytes bytes of a short payload: the varint length, then the
 //! // content
-//! let varbytes_bytes: Vec<u8> = Varbytes::new(vec![0xAB]).into();
+//! let varbytes_bytes: Vec<u8> = Varbytes::try_new(vec![0xAB]).unwrap().into();
 //! assert_eq!(varbytes_bytes, vec![0x01, 0xAB]);
 //!
 //! // The `TryDecodeFrom` form returns the remaining bytes of a stream

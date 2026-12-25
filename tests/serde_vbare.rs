@@ -64,7 +64,7 @@ fn test_u64_max_sealed_tokens() {
 #[test]
 fn test_varbytes_sealed_tokens() {
     assert_tokens(
-        &Varbytes::new(vec![0x01, 0x02, 0x03]).compact(),
+        &Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap().compact(),
         &[Token::BorrowedBytes(&[0x01, 0x00, 0x03, 0x01, 0x02, 0x03])],
     );
 }
@@ -182,7 +182,7 @@ fn test_postcard_round_trip() {
 
     let w1 = Capped {
         v: Varuint(0xFFFF_FFFF_FFFF_FFFF_u64),
-        b: Varbytes::new(vec![0x01, 0x02, 0x03]),
+        b: Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap(),
     };
     let bytes = postcard::to_stdvec(&w1).unwrap();
     let w2: Capped = postcard::from_bytes(&bytes).unwrap();

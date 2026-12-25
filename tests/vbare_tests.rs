@@ -50,14 +50,17 @@ fn test_seal_usize() {
 #[test]
 fn test_seal_varbytes() {
     assert_eq!(
-        Varbytes::new(vec![0x01, 0x02, 0x03]).seal(),
+        Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap().seal(),
         vec![0x01, 0x00, 0x03, 0x01, 0x02, 0x03]
     );
 }
 
 #[test]
 fn test_seal_empty_varbytes() {
-    assert_eq!(Varbytes::new(Vec::new()).seal(), vec![0x01, 0x00, 0x00]);
+    assert_eq!(
+        Varbytes::try_new(Vec::new()).unwrap().seal(),
+        vec![0x01, 0x00, 0x00]
+    );
 }
 
 #[test]
@@ -186,7 +189,7 @@ fn test_open_accepts_the_full_u64_range() {
 
 #[test]
 fn test_open_varbytes_round_trip() {
-    let vb = Varbytes::new(vec![0xDE, 0xAD, 0xBE, 0xEF]);
+    let vb = Varbytes::try_new(vec![0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
     let opened = Varbytes::open(&vb.seal()).unwrap();
     assert_eq!(opened.as_bytes(), &[0xDE, 0xAD, 0xBE, 0xEF]);
 }
@@ -195,7 +198,7 @@ fn test_open_varbytes_round_trip() {
 fn test_open_varbytes_max_rejects_an_over_cap_length() {
     // A sealed message whose BARE data carries five bytes, opened with a
     // cap of four
-    let sealed = Varbytes::new(vec![0u8; 5]).seal();
+    let sealed = Varbytes::try_new(vec![0u8; 5]).unwrap().seal();
     assert!(matches!(
         VarbytesMax::<4>::open(&sealed),
         Err(WireError::Decode(_))
@@ -204,7 +207,7 @@ fn test_open_varbytes_max_rejects_an_over_cap_length() {
 
 #[test]
 fn test_open_varbytes_max_accepts_an_at_cap_length() {
-    let sealed = Varbytes::new(vec![0u8; 4]).seal();
+    let sealed = Varbytes::try_new(vec![0u8; 4]).unwrap().seal();
     let opened = VarbytesMax::<4>::open(&sealed).unwrap();
     assert_eq!(opened.as_bytes().len(), 4);
 }
@@ -212,7 +215,7 @@ fn test_open_varbytes_max_accepts_an_at_cap_length() {
 #[test]
 fn test_open_varbytes_rejects_trailing_bytes() {
     // The sealed message of a one-byte content, then a trailing byte
-    let mut trailing = Varbytes::new(vec![0xAB]).seal();
+    let mut trailing = Varbytes::try_new(vec![0xAB]).unwrap().seal();
     trailing.push(0x99);
     assert!(matches!(
         Varbytes::open(&trailing),

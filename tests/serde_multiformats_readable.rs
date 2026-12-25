@@ -75,7 +75,7 @@ fn test_usize_encoded() {
 
 #[test]
 fn test_encoded_varbytes() {
-    let v = Varbytes::encoded_new(Base::Base16Lower, vec![0x01, 0x02, 0x03]);
+    let v = Varbytes::encoded_new(Base::Base16Lower, vec![0x01, 0x02, 0x03]).unwrap();
     assert_tokens(&v.readable(), &[Token::Str("f03010203")]);
 }
 

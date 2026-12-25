@@ -204,7 +204,7 @@ fn test_usize_long_varuint() {
 
 #[test]
 fn test_varbytes() {
-    let v = Varbytes::new(vec![0x01, 0x02, 0x03]);
+    let v = Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap();
     assert_tokens(&v, &[Token::Bytes(&[0x03, 0x01, 0x02, 0x03])]);
 }
 
@@ -268,7 +268,7 @@ fn test_cbor_carries_the_varint_bytes() {
 fn test_cbor_carries_the_varbytes_bytes() {
     // CBOR byte string of four bytes (0x44), then the varbytes 03 01 02 03
     assert_eq!(
-        cbor_to_vec(&Varbytes::new(vec![0x01, 0x02, 0x03])),
+        cbor_to_vec(&Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap()),
         vec![0x44, 0x03, 0x01, 0x02, 0x03]
     );
 }
@@ -322,7 +322,7 @@ fn test_postcard_round_trip() {
 
     let w1 = Wrapper {
         u: Varuint(0xFFFF_FFFF_FFFF_FFFF_u64),
-        b: Varbytes::new(vec![0x01, 0x02, 0x03]),
+        b: Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap(),
     };
     let bytes = postcard::to_allocvec(&w1).unwrap();
     let w2: Wrapper = postcard::from_bytes(&bytes).unwrap();
@@ -339,7 +339,7 @@ fn test_serde_bare_round_trip() {
 
     let w1 = Wrapper {
         u: Varuint(300_u64),
-        b: Varbytes::new(vec![0x01, 0x02, 0x03]),
+        b: Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap(),
     };
     let bytes = serde_bare::to_vec(&w1).unwrap();
     let w2: Wrapper = serde_bare::from_slice(&bytes).unwrap();
@@ -374,7 +374,7 @@ fn test_serde_cbor_2_round_trip() {
 
     let w1 = Wrapper {
         u: Varuint(0xFFFF_FFFF_FFFF_FFFF_u64),
-        b: Varbytes::new(vec![0xDE, 0xAD]),
+        b: Varbytes::try_new(vec![0xDE, 0xAD]).unwrap(),
     };
     let bytes = serde_cbor_2::to_vec(&w1).unwrap();
     let w2: Wrapper = serde_cbor_2::from_slice(&bytes).unwrap();
@@ -506,7 +506,7 @@ fn test_varbytes_serde_len_just_over_max_is_err() {
 #[test]
 fn test_varbytes_serde_valid_roundtrip() {
     // Sanity: a well-formed varbytes still round-trips through serde.
-    let v = Varbytes::new(vec![0xDE, 0xAD, 0xBE, 0xEF]);
+    let v = Varbytes::try_new(vec![0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
     let encoded = cbor_to_vec(&v);
     let decoded: Varbytes = ciborium::from_reader(encoded.as_slice()).expect("deserialize");
     assert_eq!(v, decoded);

@@ -428,7 +428,7 @@ where
         where
             E: de::Error,
         {
-            decode_varbytes(v, self.0).map(Varbytes::new)
+            decode_varbytes(v, self.0).and_then(bound_varbytes)
         }
 
         #[inline]
@@ -436,7 +436,7 @@ where
         where
             E: de::Error,
         {
-            decode_varbytes(v, self.0).map(Varbytes::new)
+            decode_varbytes(v, self.0).and_then(bound_varbytes)
         }
 
         #[inline]
@@ -444,7 +444,7 @@ where
         where
             E: de::Error,
         {
-            decode_varbytes(v.as_slice(), self.0).map(Varbytes::new)
+            decode_varbytes(v.as_slice(), self.0).and_then(bound_varbytes)
         }
 
         #[inline]
@@ -464,11 +464,23 @@ where
                 }
                 v.push(b);
             }
-            decode_varbytes(v.as_slice(), self.0).map(Varbytes::new)
+            decode_varbytes(v.as_slice(), self.0).and_then(bound_varbytes)
         }
     }
 
     deserializer.deserialize_bytes(VarbytesVisitorMax(max))
+}
+
+/// Wrap the decoded content of one serialized varbytes into the
+/// default-cap `Varbytes`, enforcing the cap of the type
+///
+/// The caller-supplied maximum of the deserializer call is independent of
+/// the cap of the result type, so the wrapped value enforces its own cap.
+fn bound_varbytes<E>(raw: Vec<u8>) -> Result<Varbytes, E>
+where
+    E: de::Error,
+{
+    Varbytes::try_new(raw).map_err(|e| de::Error::custom(e.to_string()))
 }
 
 /// The rejection of one wire form's byte sequence that carries more byte

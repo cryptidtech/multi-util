@@ -46,20 +46,48 @@ pub type Varbytes = VarbytesMax<DEFAULT_MAX>;
 pub type EncodedVarbytes = BaseEncoded<Varbytes>;
 
 impl<const MAX: usize> VarbytesMax<MAX> {
-    /// Create a new `VarbytesMax` from a `Vec<u8>`.
+    /// Create a `VarbytesMax` from a `Vec<u8>` within the crate
+    ///
+    /// The length is not checked against `MAX`; only the wire decode paths
+    /// of the crate use it, and they bound their input at the `MAX` of the
+    /// type. The public constructor is [`VarbytesMax::try_new`].
     #[must_use]
-    pub const fn new(data: Vec<u8>) -> Self {
+    pub(crate) const fn new(data: Vec<u8>) -> Self {
         Self(data)
     }
 
-    /// Create an encoded `Varbytes` with the given base.
+    /// Create a `VarbytesMax` from a `Vec<u8>`, enforcing the cap of the
+    /// type
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InputTooLarge`] when `data` holds more than `MAX`
+    /// bytes. The public constructor keeps the type invariant that the
+    /// content never exceeds the cap, so a wrapped value never allocates
+    /// past it.
+    pub fn try_new(data: Vec<u8>) -> Result<Self, Error> {
+        if data.len() > MAX {
+            return Err(Error::InputTooLarge {
+                claimed: data.len(),
+                max: MAX,
+            });
+        }
+        Ok(Self(data))
+    }
+
+    /// Create an encoded `Varbytes` with the given base, enforcing the cap
+    /// of the type
     ///
     /// Returns an [`EncodedVarbytes`] (default-cap `Varbytes` wrapped in
     /// [`BaseEncoded`]). Use [`VarbytesMax::encoded_new`] for a custom-cap
     /// encoded varbytes.
-    #[must_use]
-    pub const fn encoded_new(base: Base, v: Vec<u8>) -> EncodedVarbytes {
-        BaseEncoded::new(base, Varbytes::new(v))
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InputTooLarge`] when `v` holds more bytes than the
+    /// cap of the encoded type.
+    pub fn encoded_new(base: Base, v: Vec<u8>) -> Result<EncodedVarbytes, Error> {
+        Varbytes::try_new(v).map(|b| BaseEncoded::new(base, b))
     }
 
     /// Get a reference to the inner byte slice.
@@ -198,7 +226,7 @@ mod test {
 
     #[test]
     fn test_to_inner() {
-        let v = Varbytes::new(vec![1, 2, 3]);
+        let v = Varbytes::try_new(vec![1, 2, 3]).unwrap();
         assert_eq!(vec![1, 2, 3], v.to_inner());
     }
 
@@ -212,14 +240,14 @@ mod test {
 
     #[test]
     fn test_encode_decode_round_trip() {
-        let v1 = Varbytes::new(vec![1, 2, 3]);
+        let v1 = Varbytes::try_new(vec![1, 2, 3]).unwrap();
         let (v2, _) = Varbytes::try_decode_from(&v1.encode_into()).unwrap();
         assert_eq!(v1, v2);
     }
 
     #[test]
     fn test_into_tryfrom_round_trip() {
-        let v1 = Varbytes::new(vec![1, 2, 3]);
+        let v1 = Varbytes::try_new(vec![1, 2, 3]).unwrap();
         let data: Vec<u8> = v1.clone().into();
         let v2 = Varbytes::try_from(data.as_slice()).unwrap();
         assert_eq!(v1, v2);
@@ -252,7 +280,7 @@ mod test {
 
     #[test]
     fn test_debug() {
-        let v = Varbytes::new(vec![1, 2, 3]);
+        let v = Varbytes::try_new(vec![1, 2, 3]).unwrap();
         assert_eq!("[3, 1, 2, 3]".to_string(), format!("{v:?}"));
     }
 
@@ -520,7 +548,7 @@ mod test {
             data in prop::collection::vec(any::<u8>(), 0..10000)
         ) {
             // Valid varbytes roundtrips correctly.
-            let varbytes = Varbytes::new(data.clone());
+            let varbytes = Varbytes::try_new(data.clone()).unwrap();
             let encoded = varbytes.encode_into();
             let result = Varbytes::try_decode_from(&encoded);
 
@@ -559,4 +587,40 @@ mod test {
             }
         }
     }
+}
+
+// MU-07: the public constructor enforces the cap of the type
+
+#[test]
+fn test_try_new_enforces_the_cap() {
+    let ok = VarbytesMax::<16>::try_new(vec![0u8; 16]).expect("at the cap");
+    assert_eq!(16, ok.as_bytes().len());
+    let err = VarbytesMax::<16>::try_new(vec![0u8; 32]).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::InputTooLarge {
+                claimed: 32,
+                max: 16
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn test_encoded_new_enforces_the_cap_of_the_result_type() {
+    // `encoded_new` yields the default-cap `EncodedVarbytes`, so the
+    // content must fit the cap of that result type.
+    let cap = Varbytes::max_decoded_size();
+    let err = Varbytes::encoded_new(Base::Base16Lower, vec![0u8; cap + 1]).unwrap_err();
+    assert!(
+        matches!(err, Error::InputTooLarge { claimed, max } if claimed == cap + 1 && max == cap),
+        "unexpected error: {err:?}"
+    );
+    let ok = Varbytes::encoded_new(Base::Base16Lower, vec![0u8; 3]).expect("under the cap");
+    let s = ok.to_string();
+    // The encoded payload is the wire form of the value: one length
+    // octet (3) plus the three content bytes.
+    assert_eq!("f03000000", &*s);
 }
