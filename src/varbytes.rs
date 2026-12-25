@@ -50,7 +50,10 @@ impl<const MAX: usize> VarbytesMax<MAX> {
     ///
     /// The length is not checked against `MAX`; only the wire decode paths
     /// of the crate use it, and they bound their input at the `MAX` of the
-    /// type. The public constructor is [`VarbytesMax::try_new`].
+    /// type. The public constructor is [`VarbytesMax::try_new`]. The serde
+    /// decode paths are the only callers, so the constructor exists only
+    /// with the `serde` feature.
+    #[cfg(feature = "serde")]
     #[must_use]
     pub(crate) const fn new(data: Vec<u8>) -> Self {
         Self(data)
