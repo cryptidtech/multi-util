@@ -129,7 +129,15 @@ where
     Enc: BaseEncoder,
 {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        self.t.partial_cmp(&other.t)
+        // The total order agrees with PartialEq, which carries the base:
+        // the multibase prefix code of the base compares first, then the
+        // inner value. One wire value carries one base, so wrappers of one
+        // inner value under two bases are distinct values and never order
+        // as Equal.
+        match self.base.code().partial_cmp(&other.base.code()) {
+            Some(Ordering::Equal) => self.t.partial_cmp(&other.t),
+            other => other,
+        }
     }
 }
 
@@ -146,7 +154,9 @@ where
     Enc: BaseEncoder,
 {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.t.cmp(&other.t)
+        // See PartialOrd: the multibase prefix code of the base compares
+        // first, then the inner value, in agreement with PartialEq.
+        (self.base.code(), &self.t).cmp(&(other.base.code(), &other.t))
     }
 }
 
@@ -219,5 +229,47 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{} - {:?}", Enc::debug_string(self.base), self.t)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::MultibaseEncoder;
+
+    /// A test-local inner value that carries a total order, so the Ord of
+    /// `BaseEncoded` resolves on itself and not through the Deref target.
+    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct Num(u64);
+
+    impl EncodingInfo for Num {
+        fn preferred_encoding() -> Base {
+            Base::Base16Lower
+        }
+
+        fn encoding(&self) -> Base {
+            Base::Base16Lower
+        }
+    }
+
+    // MU-06
+
+    #[test]
+    fn test_ord_carries_the_base() {
+        let b16 = BaseEncoded::<Num, MultibaseEncoder>::new(Base::Base16Lower, Num(5));
+        let b32 = BaseEncoded::<Num, MultibaseEncoder>::new(Base::Base32Lower, Num(5));
+
+        // The wrappers carry the same inner value under two bases:
+        // PartialEq says false, so the order is not Equal. 'f' sorts after
+        // 'b'.
+        assert!(!b16.eq(&b32));
+        assert_eq!(b16.cmp(&b32), Ordering::Greater);
+        assert_eq!(b32.cmp(&b16), Ordering::Less);
+        assert_eq!(b16.partial_cmp(&b32), Some(Ordering::Greater));
+
+        // One base and one value: Equal, and PartialEq agrees.
+        let b16_2 = BaseEncoded::<Num, MultibaseEncoder>::new(Base::Base16Lower, Num(5));
+        assert!(b16.eq(&b16_2));
+        assert_eq!(b16.cmp(&b16_2), Ordering::Equal);
     }
 }
