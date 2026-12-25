@@ -7,6 +7,7 @@
 
 #[cfg(not(feature = "std"))]
 use alloc::{
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -24,7 +25,7 @@ use crate::{BaseEncoded, BaseEncoder, EncodingInfo, Varbytes, Varuint, varbytes:
 /// Deserialize instance of [`crate::BaseEncoded`] from a byte slice
 impl<'de, T, Enc> de::Deserialize<'de> for BaseEncoded<T, Enc>
 where
-    T: de::Deserialize<'de> + EncodingInfo + for<'a> TryFrom<&'a [u8]>,
+    T: de::Deserialize<'de> + EncodingInfo + Clone + Into<Vec<u8>> + for<'a> TryFrom<&'a [u8]>,
     Enc: BaseEncoder,
 {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -39,7 +40,11 @@ where
 
         impl<'de, T, Enc> de::Visitor<'de> for BaseEncodedVisitor<T, Enc>
         where
-            T: de::Deserialize<'de> + EncodingInfo + for<'a> TryFrom<&'a [u8]>,
+            T: de::Deserialize<'de>
+                + EncodingInfo
+                + Clone
+                + Into<Vec<u8>>
+                + for<'a> TryFrom<&'a [u8]>,
             Enc: BaseEncoder,
         {
             type Value = BaseEncoded<T, Enc>;
@@ -93,11 +98,12 @@ where
                     .next_element()?
                     .ok_or_else(|| de::Error::custom("expected inner type value".to_string()))?;
 
-                Ok(Self::Value {
-                    enc: marker::PhantomData,
-                    base,
-                    t,
-                })
+                // The binary form carries an arbitrary base code and byte
+                // string, so build the pairing through the checking
+                // constructor: it rejects the `Identity` base with encoded
+                // bytes that are not valid UTF-8, the one pairing the
+                // multibase table cannot represent.
+                Self::Value::new(base, t).map_err(|e| de::Error::custom(e.to_string()))
             }
         }
 
@@ -171,8 +177,16 @@ where
             where
                 S: de::SeqAccess<'de>,
             {
-                let mut v = Vec::new();
+                // The wire form carries a bounded number of byte elements,
+                // so the collector stops at the cap instead of gathering an
+                // attacker-controlled sequence before the wire decode
+                // evaluates the wire rules.
+                let cap = wire::VARUINT_SEQ_CAP;
+                let mut v = Vec::with_capacity(cap);
                 while let Some(b) = seq.next_element()? {
+                    if v.len() >= cap {
+                        return Err(seq_overflow_error(cap));
+                    }
                     v.push(b);
                 }
                 wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
@@ -246,8 +260,16 @@ where
             where
                 S: de::SeqAccess<'de>,
             {
-                let mut v = Vec::new();
+                // The wire form carries a bounded number of byte elements,
+                // so the collector stops at the cap instead of gathering an
+                // attacker-controlled sequence before the wire decode
+                // evaluates the wire rules.
+                let cap = wire::VARUINT_SEQ_CAP;
+                let mut v = Vec::with_capacity(cap);
                 while let Some(b) = seq.next_element()? {
+                    if v.len() >= cap {
+                        return Err(seq_overflow_error(cap));
+                    }
                     v.push(b);
                 }
                 wire::from_wire(v.as_slice()).map_err(|e| de::Error::custom(e.to_string()))
@@ -316,8 +338,16 @@ impl<'de, const MAX: usize> de::Deserialize<'de> for VarbytesMax<MAX> {
             where
                 S: de::SeqAccess<'de>,
             {
-                let mut v = Vec::new();
+                // The wire form carries a bounded number of byte elements,
+                // so the collector stops at the cap instead of gathering an
+                // attacker-controlled sequence before the wire decode
+                // evaluates the wire rules.
+                let cap = wire::varbytes_seq_cap(M);
+                let mut v = Vec::with_capacity(cap);
                 while let Some(b) = seq.next_element()? {
+                    if v.len() >= cap {
+                        return Err(seq_overflow_error(cap));
+                    }
                     v.push(b);
                 }
                 decode_varbytes(v.as_slice(), M).map(VarbytesMax::new)
@@ -403,7 +433,7 @@ where
         where
             E: de::Error,
         {
-            decode_varbytes(v, self.0).map(Varbytes::new)
+            decode_varbytes(v, self.0).and_then(bound_varbytes)
         }
 
         #[inline]
@@ -411,7 +441,7 @@ where
         where
             E: de::Error,
         {
-            decode_varbytes(v, self.0).map(Varbytes::new)
+            decode_varbytes(v, self.0).and_then(bound_varbytes)
         }
 
         #[inline]
@@ -419,7 +449,7 @@ where
         where
             E: de::Error,
         {
-            decode_varbytes(v.as_slice(), self.0).map(Varbytes::new)
+            decode_varbytes(v.as_slice(), self.0).and_then(bound_varbytes)
         }
 
         #[inline]
@@ -427,13 +457,44 @@ where
         where
             S: de::SeqAccess<'de>,
         {
+            // The wire form carries a bounded number of byte elements, so
+            // the collector stops at the cap instead of gathering an
+            // attacker-controlled sequence before the wire decode evaluates
+            // the wire rules.
+            let cap = wire::varbytes_seq_cap(self.0);
             let mut v = Vec::new();
             while let Some(b) = seq.next_element()? {
+                if v.len() >= cap {
+                    return Err(seq_overflow_error(cap));
+                }
                 v.push(b);
             }
-            decode_varbytes(v.as_slice(), self.0).map(Varbytes::new)
+            decode_varbytes(v.as_slice(), self.0).and_then(bound_varbytes)
         }
     }
 
     deserializer.deserialize_bytes(VarbytesVisitorMax(max))
+}
+
+/// Wrap the decoded content of one serialized varbytes into the
+/// default-cap `Varbytes`, enforcing the cap of the type
+///
+/// The caller-supplied maximum of the deserializer call is independent of
+/// the cap of the result type, so the wrapped value enforces its own cap.
+fn bound_varbytes<E>(raw: Vec<u8>) -> Result<Varbytes, E>
+where
+    E: de::Error,
+{
+    Varbytes::try_new(raw).map_err(|e| de::Error::custom(e.to_string()))
+}
+
+/// The rejection of one wire form's byte sequence that carries more byte
+/// elements than the wire form allows
+fn seq_overflow_error<E>(cap: usize) -> E
+where
+    E: de::Error,
+{
+    de::Error::custom(format!(
+        "byte sequence carries more elements than the wire form allows (cap {cap})"
+    ))
 }

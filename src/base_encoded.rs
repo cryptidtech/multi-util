@@ -10,7 +10,7 @@ use core::{
     hash::{Hash, Hasher},
     marker::PhantomData,
     ops,
-    str::FromStr,
+    str::{self, FromStr},
 };
 
 /// Smart pointer for multibase encoded data. This supports encoding to and
@@ -32,18 +32,80 @@ where
     T: EncodingInfo,
     Enc: BaseEncoder,
 {
-    /// Construct a new `BaseEncoded` instance with the given base
-    pub const fn new(base: Base, t: T) -> Self {
-        Self {
-            base,
-            t,
-            enc: PhantomData,
-        }
-    }
-
     /// Convert to the inner T type, consuming self
     pub fn to_inner(self) -> T {
         self.t
+    }
+}
+
+impl<T, Enc> BaseEncoded<T, Enc>
+where
+    T: EncodingInfo + Clone + Into<Vec<u8>>,
+    Enc: BaseEncoder,
+{
+    /// Construct a new `BaseEncoded` instance with the given base
+    ///
+    /// The pairing of the base and the value must be representable. The
+    /// `Identity` base passes bytes through unchanged, so it has no
+    /// representation for a value whose encoded bytes (`Into<Vec<u8>>`) are
+    /// not valid UTF-8; every other base of the multibase table represents
+    /// any byte string. Rejecting the pairing here keeps the later render
+    /// through `Display` (the encoder-side `to_base_encoded` unwrap)
+    /// panic-free for every constructible value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BaseEncodedError::IdentityInvalidUtf8`] when the base is
+    /// `Identity` and the encoded bytes of `t` are not valid UTF-8.
+    pub fn new(base: Base, t: T) -> Result<Self, BaseEncodedError> {
+        Self::check_unrepresentable(base, &t)?;
+        Ok(Self {
+            base,
+            t,
+            enc: PhantomData,
+        })
+    }
+
+    /// Replace the wrapped value, re-running the unrepresentable-pairing
+    /// guard
+    ///
+    /// The mutable deref of the wrapper was removed, so mutation goes
+    /// through here: the method re-runs the guard for the wrapper's base
+    /// and replaces the value only when the pairing stays representable.
+    /// Together with the guarded construction this keeps the render through
+    /// `Display` panic-free for every value reachable through the public
+    /// API, the invariant the encoder-side `to_base_encoded` unwrap leans
+    /// on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BaseEncodedError::IdentityInvalidUtf8`] when the base is
+    /// `Identity` and the encoded bytes of `t` are not valid UTF-8. On
+    /// failure the wrapper keeps its current value.
+    pub fn try_set_value(&mut self, t: T) -> Result<(), BaseEncodedError> {
+        Self::check_unrepresentable(self.base, &t)?;
+        self.t = t;
+        Ok(())
+    }
+
+    /// Check that the pairing of the base and the value is representable
+    ///
+    /// The one unrepresentable pairing of the multibase table is the
+    /// `Identity` base with a value whose encoded bytes are not valid
+    /// UTF-8: the `Identity` base passes bytes through unchanged, so it has
+    /// no representation for those bytes. The construction boundary and
+    /// the checked mutator both run this guard, which keeps the later
+    /// render through `Display` (the encoder-side `to_base_encoded`
+    /// unwrap) panic-free for every value reachable through the public
+    /// API.
+    fn check_unrepresentable(base: Base, t: &T) -> Result<(), BaseEncodedError> {
+        if base == Base::Identity {
+            let bytes: Vec<u8> = t.clone().into();
+            if str::from_utf8(&bytes).is_err() {
+                return Err(BaseEncodedError::IdentityInvalidUtf8);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -64,20 +126,33 @@ where
     }
 }
 
-impl<T, Enc> From<T> for BaseEncoded<T, Enc>
+impl<T, Enc> BaseEncoded<T, Enc>
 where
-    T: EncodingInfo,
+    T: EncodingInfo + Clone + Into<Vec<u8>>,
     Enc: BaseEncoder,
 {
-    fn from(t: T) -> Self {
-        // give the BaseEncoder a chance to overrule the inner type's preferred encoding
-        Self::new(Enc::preferred_encoding(T::preferred_encoding()), t)
+    /// Construct a new `BaseEncoded` from a value and the base that the
+    /// encoder prefers for the value's preferred encoding
+    ///
+    /// This was the infallible `From<T>` conversion before the construction
+    /// boundary started rejecting the unrepresentable pairings: a
+    /// caller-controlled preferred encoding could otherwise still wrap a
+    /// value the base cannot represent and panic at the later render
+    /// through `Display`, so the conversion is fallible now.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BaseEncodedError::IdentityInvalidUtf8`] when the preferred
+    /// base resolves to `Identity` and the encoded bytes of `t` are not
+    /// valid UTF-8.
+    pub fn from_preferred(t: T) -> Result<Self, Error> {
+        Self::new(Enc::preferred_encoding(T::preferred_encoding()), t).map_err(Error::from)
     }
 }
 
 impl<T, Enc> TryFrom<&str> for BaseEncoded<T, Enc>
 where
-    T: EncodingInfo + for<'a> TryFrom<&'a [u8]>,
+    T: EncodingInfo + Clone + Into<Vec<u8>> + for<'a> TryFrom<&'a [u8]>,
     Enc: BaseEncoder,
 {
     type Error = Error;
@@ -87,11 +162,7 @@ where
             Ok(decodings) => {
                 for (base, v) in decodings {
                     if let Ok(t) = T::try_from(v.as_slice()) {
-                        return Ok(Self {
-                            base,
-                            t,
-                            enc: PhantomData,
-                        });
+                        return Self::new(base, t).map_err(Error::from);
                     }
                 }
                 Err(BaseEncodedError::ValueFailed.into())
@@ -103,7 +174,7 @@ where
 
 impl<T, Enc> FromStr for BaseEncoded<T, Enc>
 where
-    T: EncodingInfo + for<'a> TryFrom<&'a [u8]>,
+    T: EncodingInfo + Clone + Into<Vec<u8>> + for<'a> TryFrom<&'a [u8]>,
     Enc: BaseEncoder,
 {
     type Err = Error;
@@ -129,7 +200,15 @@ where
     Enc: BaseEncoder,
 {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        self.t.partial_cmp(&other.t)
+        // The total order agrees with PartialEq, which carries the base:
+        // the multibase prefix code of the base compares first, then the
+        // inner value. One wire value carries one base, so wrappers of one
+        // inner value under two bases are distinct values and never order
+        // as Equal.
+        match self.base.code().partial_cmp(&other.base.code()) {
+            Some(Ordering::Equal) => self.t.partial_cmp(&other.t),
+            other => other,
+        }
     }
 }
 
@@ -146,7 +225,9 @@ where
     Enc: BaseEncoder,
 {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.t.cmp(&other.t)
+        // See PartialOrd: the multibase prefix code of the base compares
+        // first, then the inner value, in agreement with PartialEq.
+        (self.base.code(), &self.t).cmp(&(other.base.code(), &other.t))
     }
 }
 
@@ -180,17 +261,6 @@ where
     }
 }
 
-impl<T, Enc> ops::DerefMut for BaseEncoded<T, Enc>
-where
-    T: EncodingInfo,
-    Enc: BaseEncoder,
-{
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.t
-    }
-}
-
 impl<T, Enc> fmt::Display for BaseEncoded<T, Enc>
 where
     T: EncodingInfo + Clone + Into<Vec<u8>>,
@@ -219,5 +289,53 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{} - {:?}", Enc::debug_string(self.base), self.t)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::MultibaseEncoder;
+
+    /// A test-local inner value that carries a total order, so the Ord of
+    /// `BaseEncoded` resolves on itself and not through the Deref target.
+    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct Num(u64);
+
+    impl From<Num> for Vec<u8> {
+        fn from(n: Num) -> Self {
+            n.0.to_be_bytes().to_vec()
+        }
+    }
+
+    impl EncodingInfo for Num {
+        fn preferred_encoding() -> Base {
+            Base::Base16Lower
+        }
+
+        fn encoding(&self) -> Base {
+            Base::Base16Lower
+        }
+    }
+
+    // MU-06
+
+    #[test]
+    fn test_ord_carries_the_base() {
+        let b16 = BaseEncoded::<Num, MultibaseEncoder>::new(Base::Base16Lower, Num(5)).unwrap();
+        let b32 = BaseEncoded::<Num, MultibaseEncoder>::new(Base::Base32Lower, Num(5)).unwrap();
+
+        // The wrappers carry the same inner value under two bases:
+        // PartialEq says false, so the order is not Equal. 'f' sorts after
+        // 'b'.
+        assert!(!b16.eq(&b32));
+        assert_eq!(b16.cmp(&b32), Ordering::Greater);
+        assert_eq!(b32.cmp(&b16), Ordering::Less);
+        assert_eq!(b16.partial_cmp(&b32), Some(Ordering::Greater));
+
+        // One base and one value: Equal, and PartialEq agrees.
+        let b16_2 = BaseEncoded::<Num, MultibaseEncoder>::new(Base::Base16Lower, Num(5)).unwrap();
+        assert!(b16.eq(&b16_2));
+        assert_eq!(b16.cmp(&b16_2), Ordering::Equal);
     }
 }

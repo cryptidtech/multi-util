@@ -7,6 +7,38 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-25
+
+### Security
+
+The multi-util security audit findings, with the fail-first evidence in the audit record:
+
+- MU-01. BREAKING. The one-value `TryFrom<&[u8]>` conversions of `Varuint` and `Varbytes` reject non-empty remainder input with the existing `Error::TrailingData { consumed, remaining }`. The `TryDecodeFrom` sequential-parse API keeps its remainder semantics.
+- MU-03. The serde `visit_seq` collectors of the binary pass stop at the cap of the build's wire form and reject before the wire decode, instead of gathering an attacker-controlled element count (the pre-fix path measured about 50 ns per element): the multiformats varuint caps at 9 elements (the 9-octet, 63-bit varint rule), the sealed varuint at 12 (the two-byte header plus the 10-octet BARE `uint`), and varbytes at the type or caller maximum plus the 9-octet prefix maximum. No legal input changes outcome.
+- MU-04. BREAKING. `MultibaseEncoder` decodes strictly: a non-canonical multibase body rejects instead of degrading the value (`"fAC02"` no longer yields the `[0x1a]` prefix).
+- MU-05. BREAKING. `DetectedEncoder` accepts exactly two shapes: a valid multibase-prefixed string, or a naked string that strict-decodes as Base58Btc (the legacy CIDv0 shape). The pre-fix per-base naked sweep accepted arbitrary texts (`"lQQ"` under Base64, `"0aa"` under Base36Lower) and rejected a legitimate naked Base58Btc string at the mercy of a neighboring base's first hit.
+- MU-06. The `Ord` and `PartialOrd` of `BaseEncoded` now compare the multibase prefix code of the base first, then the inner value, in agreement with `PartialEq`. The pre-fix order returned `Equal` for wrappers of one value under two bases while `PartialEq` said not equal, and a sort collapsed distinct wire values.
+- MU-07. BREAKING. The `VarbytesMax` cap invariant holds at construction: `VarbytesMax::<16>::new(vec![0; 32])` is no longer possible because `new` is pub(crate); the public `try_new` enforces the cap and returns `Error::InputTooLarge`, `encoded_new` returns `Result` and enforces the cap of the encoded type, and `deserialize_varbytes_with_max` wraps its decoded content through the cap of the result type.
+- MU-08. BREAKING. `VbareValue::seal`, `SealedUint::uint_value`, and the sealed serde form's `to_wire` and `varbytes_to_wire` helpers now return `Result`: the sealed form surfaces a value that does not fit (a `usize` on a target wider than 64 bits no longer seals a clamped wrong value) as a `WireError` instead of returning bytes, and the serde `Serialize` impls map it to a serde custom error.
+- Blocking finding C of the phase 3 judge review. BREAKING. `BaseEncoded::new` is fallible and returns `Result<Self, BaseEncodedError>`: it rejects the unrepresentable pairing of the `Identity` base with a value whose encoded bytes (`Into<Vec<u8>>`) are not valid UTF-8 with the new `BaseEncodedError::IdentityInvalidUtf8`, closing the reachable `expect` panic that the `Display` render of `MultibaseEncoder::to_base_encoded` and `DetectedEncoder::to_base_encoded` carried (a `Varuint(300)` under the `Identity` base). The unguarded construction paths route through the checked boundary now: the binary serde `Deserialize` builds the `(base, T)` pairing through it and its `T` bound gains `Clone + Into<Vec<u8>>`, the string decodes `TryFrom<&str>` and `FromStr` build through it and gain the same bound, the infallible `From<T>` impl of `BaseEncoded` is the fallible `BaseEncoded::from_preferred` (a caller-controlled preferred encoding could still have constructed the pairing), and `Varuint::encoded_new` returns `Result` and loses `const`. The string-decode path could never construct the pairing: the strict decoders carry the minimal-encoding rule of the wire, so the body of an `Identity` string is its own minimal wire form and valid UTF-8. The encoder-side `expect` sites stay, defended at the construction boundary.
+- Follow-up of the finding C review, criterion 3. BREAKING. The `DerefMut` impl of `BaseEncoded` is removed: through it a caller could replace the wrapped value after the construction boundary checked it (`*e.as_bytes_mut() = vec![0xff]` under the `Identity` base) and panic the render through the encoder-side `expect`. Mutation goes through the checked mutator `BaseEncoded::try_set_value(&mut self, t: T) -> Result<(), BaseEncodedError>`, which re-runs the unrepresentable-pairing guard and returns `BaseEncodedError::IdentityInvalidUtf8` for the `Identity` base with encoded bytes that are not valid UTF-8, keeping the current value on failure. `Deref` stays for reads, the two `expect` guards carry the sealed-boundary invariant comment (guarded construction, checked mutator, no `DerefMut` or `&mut T` path), and no other `&mut` accessor exists on the type, so the invariant behind the encoder-side `expect` guards holds for every public-API-reachable value.
+
+### Changed
+
+- BREAKING. The dependency line moves to the wire-8 family release: multi-base 2.0, multi-codec 5.0, and multi-trait 2.0. The crate version moves to 4.0.0 and the lock refreshes with `cargo update -p <crate> --precise` updates only.
+- BREAKING. With multi-trait 2.0.0 (carrying MT-01 and XC-03 from the multi-trait audit), the multiformats varint caps at 9 octets (63 value bits), so values from 2^63 up no longer decode: they have no wire form. The `bool` wire rule of MT-01 rejects every non-0/1 varint. The `seal` paths above are the only shape changes this crate carries; multi-cid and the other consumers implement `to_base_encoded` and keep their own shape.
+- In `src/base_encoder.rs` the encode side carries the verbatim lift of the family commit 74b5f51: the three multibase `encode` calls unwrap as the family does (the encoder-side `expect` guards of the Identity base rejection).
+
+### CI
+
+- XC-01. Every self-hosted job carries the fork-PR guard, so forked pull requests never execute on the runner pool.
+- XC-02. All workflows run with `contents: read`.
+- XC-04. Every action pins its commit SHA with the tag comment (checkout v4, rust-toolchain 1.99.1, stable, nightly, all verified with `git ls-remote`). The inline audit job pins cargo-audit 0.23.0 with `--locked`.
+- XC-05. Dependabot now tracks the github-actions ecosystem beside the cargo ecosystem.
+- XC-06. The fuzz targets run weekly on the schedule: three cargo-fuzz targets (`varuint_try_from`, `varbytes_try_from`, `base_encoded_try_from`) drive the strict decode paths, and the 60-second smokes run on the macOS self-hosted runner, because the linux runner ships no C++ toolchain for the libFuzzer runtime.
+- XC-07. The dedicated audit schedule runs `cargo audit` and `cargo deny` weekly.
+- XC-10. `deny.toml` is committed next to the audit workflow with the advisory, ban, and source gates and an empty allow list; the dependency lock clears the yanked pin-project-lite 0.2.18 and the serde 1.0.229 pins (1.0.230 and 0.2.19 now).
+
 ## [3.0.0] - 2026-12-20
 
 ### Added

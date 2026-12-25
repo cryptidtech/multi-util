@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::{
-    BaseIter, Error, base_name,
+    Error, base_name,
     error::{BaseEncodedError, BaseEncoderError},
     prelude::Base,
 };
@@ -33,12 +33,20 @@ pub struct MultibaseEncoder {}
 
 impl BaseEncoder for MultibaseEncoder {
     fn to_base_encoded(base: Base, b: &[u8]) -> String {
-        multi_base::encode(base, b)
+        // Sealed-boundary invariant: every `BaseEncoded` value reachable
+        // through the public API is representable for its base (the
+        // `Identity` base with bytes that are not valid UTF-8 has no
+        // wrapper): construction (`new`, `from_preferred`) and the checked
+        // mutator `try_set_value` reject it, and the type carries no
+        // `DerefMut` or `&mut T` path, so the unwrap below cannot fire.
+        multi_base::encode(base, b).expect("multibase encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {
-        // try permissive multibase decoding
+        // one multibase string decodes canonically: a body that the base
+        // does not write in its shortest form decodes to a different byte
+        // value, so a non-canonical string rejects (MU-04)
         Ok(vec![
-            multi_base::decode(s, false).map_err(|_| BaseEncodedError::ValueFailed)?,
+            multi_base::decode(s, true).map_err(|_| BaseEncodedError::ValueFailed)?,
         ])
     }
     fn debug_string(base: Base) -> String {
@@ -55,7 +63,9 @@ pub struct Base58Encoder {}
 
 impl BaseEncoder for Base58Encoder {
     fn to_base_encoded(_base: Base, b: &[u8]) -> String {
-        Base::Base58Btc.encode(b)
+        Base::Base58Btc
+            .encode(b)
+            .expect("base58btc encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {
         // try strict Base58Btc decoding
@@ -86,7 +96,13 @@ pub struct DetectedEncoder {}
 
 impl BaseEncoder for DetectedEncoder {
     fn to_base_encoded(base: Base, b: &[u8]) -> String {
-        multi_base::encode(base, b)
+        // Sealed-boundary invariant: every `BaseEncoded` value reachable
+        // through the public API is representable for its base (the
+        // `Identity` base with bytes that are not valid UTF-8 has no
+        // wrapper): construction (`new`, `from_preferred`) and the checked
+        // mutator `try_set_value` reject it, and the type carries no
+        // `DerefMut` or `&mut T` path, so the unwrap below cannot fire.
+        multi_base::encode(base, b).expect("multibase encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {
         // First try permissive multibase decoding (prefix-based).
@@ -94,23 +110,87 @@ impl BaseEncoder for DetectedEncoder {
             return Ok(vec![(base, data)]);
         }
 
-        // Start after the Identity base so we skip it.
-        let iter: BaseIter = Base::Identity.into();
-
-        // Try "naked" encoding in increasing symbol-space size order.
-        // Use strict decoding and bail on the first success to avoid
-        // false positives from bases with overlapping alphabets.
-        for encoding in iter {
-            if let Ok(data) = encoding.decode(s, true) {
-                return Ok(vec![(encoding, data)]);
-            }
-        }
-        Err(BaseEncodedError::ValueFailed.into())
+        // A naked string is the legacy bare Base58Btc form of the multibase
+        // table (the shape of a CIDv0 string) and nothing else (MU-05).
+        // Decoding it under the first base whose alphabet happens to cover
+        // the text fabricated a value with no input-side base declaration,
+        // and left legitimate naked Base58Btc strings at the mercy of a
+        // neighboring base's first hit.
+        Base::Base58Btc.decode(s, true).map_or_else(
+            |_| Err(BaseEncodedError::ValueFailed.into()),
+            |data| Ok(vec![(Base::Base58Btc, data)]),
+        )
     }
     fn debug_string(base: Base) -> String {
         format!("{} ('{}')", base_name(base), base.code())
     }
     fn preferred_encoding(base: Base) -> Base {
         base
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::{BaseEncoded, EncodingInfo, Varbytes, Varuint};
+
+    // MU-04
+
+    #[test]
+    fn test_multibase_encoder_rejects_non_canonical() {
+        // "fAC02" carries a non-canonical Base16Lower body; the permissive
+        // decode of the pre-fix code accepted it and degraded the value to
+        // the [0x1a] prefix.
+        assert!(MultibaseEncoder::from_base_encoded("fAC02").is_err());
+    }
+
+    #[test]
+    fn test_multibase_encoder_accepts_canonical() {
+        let decodings = MultibaseEncoder::from_base_encoded("fac02").expect("canonical");
+        assert_eq!(decodings, vec![(Base::Base16Lower, vec![0xac, 0x02])]);
+    }
+
+    #[test]
+    fn test_base_encoded_try_from_rejects_non_canonical() {
+        assert!(BaseEncoded::<Varuint<u64>, MultibaseEncoder>::try_from("fAC02").is_err());
+    }
+
+    #[test]
+    fn test_base_encoded_try_from_accepts_canonical() {
+        let ok = BaseEncoded::<Varuint<u64>, MultibaseEncoder>::try_from("fac02")
+            .expect("canonical string decodes");
+        assert_eq!(*ok, Varuint(300_u64));
+    }
+
+    // MU-05
+
+    #[test]
+    fn test_detected_rejects_naked_non_base58btc() {
+        // "lQQ" carries no valid multibase prefix and does not strict-decode
+        // as Base58Btc ('l' is outside the Base58Btc alphabet). The pre-fix
+        // base sweep accepted it under Base64 and fabricated a value.
+        assert!(BaseEncoded::<Varuint<u64>, DetectedEncoder>::try_from("lQQ").is_err());
+        // "0aa" carries an excluded Base58Btc character; the pre-fix sweep
+        // accepted it under Base36Lower.
+        assert!(BaseEncoded::<Varbytes, DetectedEncoder>::try_from("0aa").is_err());
+    }
+
+    #[test]
+    fn test_detected_accepts_naked_base58btc() {
+        // "xyz" carries no valid multibase prefix and strict-decodes as
+        // Base58Btc, the legacy shape of a CIDv0 string.
+        let r = BaseEncoded::<Varbytes, DetectedEncoder>::try_from("xyz")
+            .expect("naked base58btc decodes");
+        assert_eq!(r.encoding(), Base::Base58Btc);
+        assert_eq!(r.to_string(), "zxyz");
+    }
+
+    #[test]
+    fn test_detected_accepts_prefixed() {
+        // The permissive prefix decode of a valid multibase string is
+        // unchanged.
+        let r = BaseEncoded::<Varuint<u64>, DetectedEncoder>::try_from("fac02")
+            .expect("prefixed string decodes");
+        assert_eq!(r.encoding(), Base::Base16Lower);
     }
 }

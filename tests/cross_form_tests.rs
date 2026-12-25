@@ -39,7 +39,7 @@ fn both_forms_round_trip_in_one_build() {
         assert_eq!(*decoded, *value, "the varint form of {value}");
 
         // The sealed VBARE form round trips by itself
-        let sealed = Varuint(*value).seal();
+        let sealed = Varuint(*value).seal().expect("seals");
         assert_eq!(
             Varuint::<u64>::open(&sealed).ok(),
             Some(Varuint(*value)),
@@ -55,10 +55,10 @@ fn both_forms_round_trip_in_one_build() {
 
 #[test]
 fn the_sealed_varbytes_body_carries_the_varbytes_bytes() {
-    let varbytes = Varbytes::new(vec![0xDE, 0xAD, 0xBE, 0xEF]);
+    let varbytes = Varbytes::try_new(vec![0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
 
     let varbytes_bytes: Vec<u8> = varbytes.clone().into();
-    let sealed = varbytes.seal();
+    let sealed = varbytes.seal().expect("seals");
 
     // The BARE data body of a varbytes value is its varbytes bytes
     assert_eq!(&sealed[2..], &varbytes_bytes[..]);
@@ -74,14 +74,24 @@ fn the_sealed_varbytes_body_carries_the_varbytes_bytes() {
 }
 
 #[test]
-fn the_varint_form_reads_the_bare_varint_of_a_small_sealed_body() {
-    // For a body of one byte, the header byte 0x01 is the first varint, so
-    // the stream-decoding form of the varint form reads a value of one from
-    // the sealed bytes. The forms are two encodings of one value, not two
-    // prefixes of one stream.
-    let sealed = Varuint(0x01_u8).seal();
-    let read = Varuint::<u8>::try_from(sealed.as_slice()).expect("the first varint decodes");
-    assert_eq!(*read, 1);
+fn try_from_rejects_the_sealed_bytes_of_a_small_value() {
+    // The sealed form is the two-byte schema version header plus the BARE
+    // `uint` body. The one-value multiformats `TryFrom` reads exactly one
+    // varint with no trailing input, so the sealed bytes reject as trailing
+    // data (the header byte 0x01 reads as the varint one, leaving two
+    // trailing bytes). The sequential-parse `TryDecodeFrom` API keeps the
+    // stream semantics.
+    let sealed = Varuint(0x01_u8).seal().expect("seals");
+    assert!(
+        matches!(
+            Varuint::<u8>::try_from(sealed.as_slice()),
+            Err(Error::TrailingData {
+                consumed: 1,
+                remaining: 2
+            })
+        ),
+        "sealed bytes reject as trailing data"
+    );
 }
 
 #[test]

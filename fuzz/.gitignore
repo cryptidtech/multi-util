@@ -1,0 +1,5 @@
+# The cargo-fuzz session artifacts of every target, never committed
+corpus/
+artifacts/
+coverage/
+target/
