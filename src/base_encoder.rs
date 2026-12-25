@@ -33,7 +33,7 @@ pub struct MultibaseEncoder {}
 
 impl BaseEncoder for MultibaseEncoder {
     fn to_base_encoded(base: Base, b: &[u8]) -> String {
-        multi_base::encode(base, b)
+        multi_base::encode(base, b).expect("multibase encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {
         // one multibase string decodes canonically: a body that the base
@@ -57,7 +57,9 @@ pub struct Base58Encoder {}
 
 impl BaseEncoder for Base58Encoder {
     fn to_base_encoded(_base: Base, b: &[u8]) -> String {
-        Base::Base58Btc.encode(b)
+        Base::Base58Btc
+            .encode(b)
+            .expect("base58btc encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {
         // try strict Base58Btc decoding
@@ -88,7 +90,7 @@ pub struct DetectedEncoder {}
 
 impl BaseEncoder for DetectedEncoder {
     fn to_base_encoded(base: Base, b: &[u8]) -> String {
-        multi_base::encode(base, b)
+        multi_base::encode(base, b).expect("multibase encoding is valid")
     }
     fn from_base_encoded(s: &str) -> Result<Vec<(Base, Vec<u8>)>, Error> {
         // First try permissive multibase decoding (prefix-based).

@@ -14,7 +14,7 @@ use multi_trait::EncodeInto;
 use multi_util::prelude::*;
 use multi_util::serde::deserialize_varbytes_with_max;
 use serde::{Deserialize, Serialize};
-use serde_test::{Configure, Token, assert_tokens};
+use serde_test::{Configure, Token, assert_de_tokens_error, assert_ser_tokens, assert_tokens};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Unit((u8, [u8; 2]));
@@ -133,12 +133,21 @@ fn test_u64_short_varuint() {
 
 #[test]
 fn test_u64_long_varuint() {
+    // Values from 2^63 up have no multiformats wire form: multi-trait 2.0
+    // caps the varint of a u64 at 9 octets (63 bits), so the encoding still
+    // pins at serialization and the decode of those bytes rejects.
     let v = Varuint(0xFFFF_FFFF_FFFF_FFFF_u64);
-    assert_tokens(
+    assert_ser_tokens(
         &v,
         &[Token::BorrowedBytes(&[
             0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
         ])],
+    );
+    assert_de_tokens_error::<Varuint<u64>>(
+        &[Token::BorrowedBytes(&[
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
+        ])],
+        "Custom error: failed to decode varuint",
     );
 }
 
@@ -191,12 +200,19 @@ fn test_usize_short_varuint() {
 
 #[test]
 fn test_usize_long_varuint() {
+    // As with the u64 pin: the 10-octet encoding writes, the decode rejects
     let v = Varuint(0xFFFF_FFFF_FFFF_FFFF_usize);
-    assert_tokens(
+    assert_ser_tokens(
         &v,
         &[Token::Bytes(&[
             0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
         ])],
+    );
+    assert_de_tokens_error::<Varuint<usize>>(
+        &[Token::Bytes(&[
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
+        ])],
+        "Custom error: failed to decode varuint",
     );
 }
 
@@ -296,13 +312,20 @@ cbor_round_trip!(
     0x0100_0000,
     0xFFFF_FFFF
 );
-cbor_round_trip!(
-    test_cbor_round_trip_u64,
-    u64,
-    0x01,
-    0x0100_0000_0000_0000,
-    0xFFFF_FFFF_FFFF_FFFF
-);
+cbor_round_trip!(test_cbor_round_trip_u64, u64, 0x01, 0x0100_0000_0000_0000);
+
+#[test]
+fn test_cbor_long_varuint_rejects() {
+    // The value at and above 2^63 has no multiformats wire form: the
+    // 10-octet encoding writes and the decode rejects.
+    let v = Varuint(0xFFFF_FFFF_FFFF_FFFF_u64);
+    let bytes = cbor_to_vec(&v);
+    let err = ciborium::from_reader::<Varuint<u64>, _>(bytes.as_slice()).expect_err("no wire form");
+    assert!(
+        err.to_string().contains("failed to decode varuint"),
+        "unexpected error: {err}"
+    );
+}
 cbor_round_trip!(
     test_cbor_round_trip_usize,
     usize,
@@ -320,13 +343,22 @@ fn test_postcard_round_trip() {
         b: Varbytes,
     }
 
+    // The value 2^60 carries the longest representable varint (9 octets);
+    // from 2^63 up the multiformats wire form rejects at the decode.
     let w1 = Wrapper {
-        u: Varuint(0xFFFF_FFFF_FFFF_FFFF_u64),
+        u: Varuint(0x0100_0000_0000_0000_u64),
         b: Varbytes::try_new(vec![0x01, 0x02, 0x03]).unwrap(),
     };
     let bytes = postcard::to_allocvec(&w1).unwrap();
     let w2: Wrapper = postcard::from_bytes(&bytes).unwrap();
     assert_eq!(w1, w2);
+}
+
+#[test]
+fn test_postcard_long_varuint_rejects() {
+    // The 10-octet encoding of u64::MAX writes and the decode rejects
+    let bytes = postcard::to_allocvec(&Varuint(0xFFFF_FFFF_FFFF_FFFF_u64)).unwrap();
+    assert!(postcard::from_bytes::<Varuint<u64>>(&bytes).is_err());
 }
 
 #[test]
@@ -372,13 +404,22 @@ fn test_serde_cbor_2_round_trip() {
         b: Varbytes,
     }
 
+    // The value 2^60 carries the longest representable varint (9 octets);
+    // from 2^63 up the multiformats wire form rejects at the decode.
     let w1 = Wrapper {
-        u: Varuint(0xFFFF_FFFF_FFFF_FFFF_u64),
+        u: Varuint(0x0100_0000_0000_0000_u64),
         b: Varbytes::try_new(vec![0xDE, 0xAD]).unwrap(),
     };
     let bytes = serde_cbor_2::to_vec(&w1).unwrap();
     let w2: Wrapper = serde_cbor_2::from_slice(&bytes).unwrap();
     assert_eq!(w1, w2);
+}
+
+#[test]
+fn test_serde_cbor_2_long_varuint_rejects() {
+    // The 10-octet encoding of u64::MAX writes and the decode rejects
+    let bytes = serde_cbor_2::to_vec(&Varuint(0xFFFF_FFFF_FFFF_FFFF_u64)).unwrap();
+    assert!(serde_cbor_2::from_slice::<Varuint<u64>>(&bytes).is_err());
 }
 
 // One serialized value is exactly one value: trailing bytes reject
