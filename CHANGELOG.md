@@ -7,6 +7,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-27
+
+### Dependencies
+
+- Updated the `toml` dev-dependency from 0.9 to 1.2 (PR #16).
+
+### CI
+
+- Updated the pinned `dtolnay/rust-toolchain` GitHub Action to `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` (PR #14).
+- Updated the pinned `actions/checkout` GitHub Action from 4.4.0 to 7.0.1 (PR #15).
+
 ## [4.0.0] - 2026-12-25
 
 ### Security
@@ -60,6 +71,12 @@ The multi-util security audit findings, with the fail-first evidence in the audi
 
 - The crate no longer builds with `--all-features`. The MSRV check, lint, build, and test steps run once per valid feature set: the multiformats build (the default), the vbare build, and both forms without serde.
 - Added a macOS build job covering aarch64-apple-darwin and x86_64-apple-darwin on the self-hosted macOS runner pool.
+
+## [2.0.0] - 2026-10-29
+
+### Changed
+
+- BREAKING. The `multi-codec` dependency moves from 1.6 to 2.0. The crate version moves to 2.0.0 with the family major bump.
 
 ## [1.2.0] - 2026-10-08
 
