@@ -2,6 +2,11 @@
 
 ## Supported Releases
 
+| Version | Supported |
+| ------- | --------- |
+| 4.0.x   | :white_check_mark: |
+| < 4.0   | :x: |
+
 Security fixes land on `4.0.x`. The `4.0.0` release carries the findings of the multi-util security audit: MU-01, MU-03, MU-04, MU-05, MU-06, MU-07, and MU-08. Releases before `4.0.0` do not carry the audit fixes and do not receive them.
 
 ## Overview
