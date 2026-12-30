@@ -70,3 +70,12 @@ The `Hash` impl hashes the raw encoded bytes directly. It does not go through `D
 ## Reporting Vulnerabilities
 
 Report security issues through GitHub private vulnerability reporting on this repository. Do not file a public issue for a vulnerability report. You can also report them privately to the maintainers at the address in the repository owner profile.
+
+## CI Trust Model
+
+The CI runs on self-hosted runners. Those runners execute code from
+branches of this same repository, so a pushed branch builds on them
+with repository-scoped permissions. The `if:` guards exclude forked
+pull requests: a fork pull request never runs on the self-hosted pool.
+The maintainers accept the remaining same-repository trust risk
+(this records the accepted risk of audit finding XC-11).
