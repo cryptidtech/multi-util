@@ -38,7 +38,6 @@
 // same stance.
 #![allow(clippy::multiple_crate_versions)]
 #![deny(
-    unsafe_code,
     trivial_casts,
     trivial_numeric_casts,
     unused_import_braces,

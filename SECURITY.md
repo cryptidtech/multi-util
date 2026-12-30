@@ -28,7 +28,7 @@ The `std` feature is on by default. It enables `multi-base/std`, `multi-codec/st
 
 ## Memory Safety
 
-- No unsafe code. `#![deny(unsafe_code)]` is set at the crate root. `[lints.rust] unsafe_code = "deny"` in `Cargo.toml` enforces it too.
+- No unsafe code. `[lints.rust] unsafe_code = "forbid"` in `Cargo.toml` forbids unsafe code at the crate root. A crate-local `allow(unsafe_code)` does not compile (E0453).
 - The untrusted-input paths return `Result` and do not panic on invalid input: `TryFrom<&[u8]>`, `TryDecodeFrom`, the sealed form's `open`, `VbareValue::seal`, and every serde `Deserialize` and `Serialize` step surface a structured `Error` or `WireError`.
 - The encoder side carries the three `.expect` guards of the family lift (74b5f51) in `src/base_encoder.rs`: `to_base_encoded` panics when the multibase encoder cannot encode, which happens for the Identity base on a payload that is not valid UTF-8. Feed those encoders only payloads the base accepts, and use the decoded-value path (`BaseEncoded::try_from`) to gate untrusted strings before re-encoding.
 
