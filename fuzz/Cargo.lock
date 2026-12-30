@@ -157,9 +157,9 @@ dependencies = [
 
 [[package]]
 name = "multi-codec"
-version = "5.0.0"
+version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8379cc448d097969789a4a1ec4048bb98d107a0996cd2a93d76be1247c95df5"
+checksum = "56922e3728d6804e00a3d931dac598207aaa3769d0997408a06e2686eba49c22"
 dependencies = [
  "convert_case",
  "csv",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "multi-util"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "multi-base",
  "multi-codec",
