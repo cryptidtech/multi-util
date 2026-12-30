@@ -2,6 +2,11 @@
 
 ## Supported Releases
 
+| Version | Supported |
+| ------- | --------- |
+| 4.0.x   | :white_check_mark: |
+| < 4.0   | :x: |
+
 Security fixes land on `4.0.x`. The `4.0.0` release carries the findings of the multi-util security audit: MU-01, MU-03, MU-04, MU-05, MU-06, MU-07, and MU-08. Releases before `4.0.0` do not carry the audit fixes and do not receive them.
 
 ## Overview
@@ -28,7 +33,7 @@ The `std` feature is on by default. It enables `multi-base/std`, `multi-codec/st
 
 ## Memory Safety
 
-- No unsafe code. `#![deny(unsafe_code)]` is set at the crate root. `[lints.rust] unsafe_code = "deny"` in `Cargo.toml` enforces it too.
+- No unsafe code. `[lints.rust] unsafe_code = "forbid"` in `Cargo.toml` forbids unsafe code at the crate root. A crate-local `allow(unsafe_code)` does not compile (E0453).
 - The untrusted-input paths return `Result` and do not panic on invalid input: `TryFrom<&[u8]>`, `TryDecodeFrom`, the sealed form's `open`, `VbareValue::seal`, and every serde `Deserialize` and `Serialize` step surface a structured `Error` or `WireError`.
 - The encoder side carries the three `.expect` guards of the family lift (74b5f51) in `src/base_encoder.rs`: `to_base_encoded` panics when the multibase encoder cannot encode, which happens for the Identity base on a payload that is not valid UTF-8. Feed those encoders only payloads the base accepts, and use the decoded-value path (`BaseEncoded::try_from`) to gate untrusted strings before re-encoding.
 
@@ -70,3 +75,12 @@ The `Hash` impl hashes the raw encoded bytes directly. It does not go through `D
 ## Reporting Vulnerabilities
 
 Report security issues through GitHub private vulnerability reporting on this repository. Do not file a public issue for a vulnerability report. You can also report them privately to the maintainers at the address in the repository owner profile.
+
+## CI Trust Model
+
+The CI runs on self-hosted runners. Those runners execute code from
+branches of this same repository, so a pushed branch builds on them
+with repository-scoped permissions. The `if:` guards exclude forked
+pull requests: a fork pull request never runs on the self-hosted pool.
+The maintainers accept the remaining same-repository trust risk
+(this records the accepted risk of audit finding XC-11).

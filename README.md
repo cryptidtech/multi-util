@@ -12,7 +12,7 @@ The serde module carries the two wire forms of the wrappers: `serde::multiformat
 ## Features
 
 - `no_std` support. The crate works in `no_std` environments with `alloc`.
-- Zero unsafe code. `#![deny(unsafe_code)]` is set at the crate root.
+- Zero unsafe code. `[lints.rust] unsafe_code = "forbid"` in `Cargo.toml` forbids it at the crate root.
 - DoS protection. The `Varbytes` decode path enforces a decoded-size cap and a buffer-length check.
 - Configurable decoded-size cap. Use `VarbytesMax<N>` to set a custom cap at the type level. The default `Varbytes` alias uses 16 MiB.
 
@@ -132,7 +132,7 @@ With the `serde` feature, a binary format carries the bytes of the one wire form
 
 See [SECURITY.md](SECURITY.md) for the full security policy.
 
-- `#![deny(unsafe_code)]` is set at the crate root.
+- `[lints.rust] unsafe_code = "forbid"` in `Cargo.toml` forbids unsafe code at the crate root.
 - All errors return `Result`. No path panics on invalid input.
 - The `Varbytes` decode path enforces `DEFAULT_MAX` (16 MiB) and a buffer-length check. This mitigates CWE-400 and CWE-125.
 
